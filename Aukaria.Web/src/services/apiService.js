@@ -38,10 +38,6 @@ export const API_BASE = `${ROOT_URL}/api/AnalisisPredial`
 // Base para los endpoints de autenticación (/api/auth)
 export const AUTH_BASE = `${ROOT_URL}/api/auth`
 
-console.log("[Aukaria API Service] Servidor backend configurado:", ROOT_URL)
-console.log("[Aukaria API Service] API Predial Base:", API_BASE)
-console.log("[Aukaria API Service] Auth Base:", AUTH_BASE)
-
 export const EMPRESA_ID = "11111111-1111-1111-1111-111111111111"
 export const USUARIO_ID = "22222222-2222-2222-2222-222222222222"
 
@@ -54,8 +50,8 @@ export function guardarToken(token) {
   if (typeof window === "undefined") return
   if (token) {
     localStorage.setItem(TOKEN_KEY, token)
-    localStorage.setItem("token", token)
-    localStorage.setItem("authToken", token)
+    localStorage.removeItem("token")
+    localStorage.removeItem("authToken")
   } else {
     localStorage.removeItem(TOKEN_KEY)
     localStorage.removeItem("token")
@@ -252,6 +248,141 @@ export async function obtenerProveedoresAuth() {
   }
 }
 
+export async function iniciarAnalisisJob(
+  file,
+  {
+    matriculaFmi = "",
+    proposito = "CompraVenta",
+    tipoDocumento = "CTL",
+    idioma = "es",
+  } = {},
+) {
+  const formData = new FormData()
+  formData.append("archivoPdf", file)
+  formData.append("matriculaFmi", matriculaFmi ?? "")
+  formData.append("proposito", proposito)
+  formData.append("tipoDocumento", tipoDocumento)
+  formData.append("idioma", idioma)
+
+  return request("/jobs", { method: "POST", body: formData }, "json", TIMEOUT_MS)
+}
+
+export async function obtenerEstadoJob(jobId) {
+  return request(`/jobs/${jobId}`, { method: "GET" }, "json", 15000)
+}
+
+function esperar(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException("Aborted", "AbortError"))
+      return
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort)
+      resolve()
+    }, ms)
+    function onAbort() {
+      clearTimeout(timer)
+      reject(new DOMException("Aborted", "AbortError"))
+    }
+    signal?.addEventListener("abort", onAbort, { once: true })
+  })
+}
+
+async function hacerPollingJob(jobId, onProgress, onComplete, onError, signal) {
+  try {
+    while (!signal?.aborted) {
+      const job = await obtenerEstadoJob(jobId)
+      if (signal?.aborted) return
+
+      onProgress?.({
+        Etapa: job.EtapaActual,
+        Porcentaje: job.PorcentajeProgreso,
+        Mensaje: job.EtapaActual,
+      })
+
+      if (job.Estado === "Completed" || job.Estado === 2) {
+        if (!job.AnalisisPredialId) {
+          throw new Error("El trabajo finalizó sin identificador de dictamen.")
+        }
+        const detalle = await obtenerAnalisisPorId(job.AnalisisPredialId)
+        onComplete?.(detalle)
+        return
+      }
+
+      if (job.Estado === "Failed" || job.Estado === 3) {
+        throw new Error(job.ErrorMensaje || "Error durante el análisis.")
+      }
+
+      await esperar(3000, signal)
+    }
+  } catch (err) {
+    if (err?.name === "AbortError" || signal?.aborted) return
+    onError?.(err)
+  }
+}
+
+export async function suscribirProgresoJob(jobId, onProgress, onComplete, onError, signal) {
+  try {
+    const response = await fetch(`${API_BASE}/jobs/${jobId}/stream`, conToken({
+      method: "GET",
+      signal,
+    }))
+
+    if (response.status === 401) {
+      throw new Error("Tu sesión ha expirado o debes iniciar sesión para consultar el análisis.")
+    }
+    if (response.status === 404) {
+      throw new Error("El trabajo de análisis no fue encontrado.")
+    }
+    if (!response.ok || !response.body) {
+      await hacerPollingJob(jobId, onProgress, onComplete, onError, signal)
+      return
+    }
+
+    const reader = response.body.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ""
+
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+
+      let idx
+      while ((idx = buffer.indexOf("\n\n")) !== -1) {
+        const bloque = buffer.slice(0, idx)
+        buffer = buffer.slice(idx + 2)
+        if (!bloque.trim() || bloque.trimStart().startsWith(":")) continue
+
+        const evento = parsearBloqueSse(bloque)
+        if (!evento) continue
+
+        if (evento.tipo === "progreso") {
+          onProgress?.(evento.datos)
+        } else if (evento.tipo === "resultado") {
+          onComplete?.(evento.datos)
+          return
+        } else if (evento.tipo === "error") {
+          onError?.(new Error(evento.datos?.detalle || "Error durante el análisis."))
+          return
+        }
+      }
+    }
+
+    if (!signal?.aborted) {
+      await hacerPollingJob(jobId, onProgress, onComplete, onError, signal)
+    }
+  } catch (err) {
+    if (err?.name === "AbortError" || signal?.aborted) return
+    if (err?.message?.includes("sesión") || err?.message?.includes("no fue encontrado")) {
+      onError?.(err)
+      return
+    }
+    await hacerPollingJob(jobId, onProgress, onComplete, onError, signal)
+  }
+}
+
 export async function procesarAnalisisCtlStreaming({
   archivoPdf,
   matriculaFmi,
@@ -261,6 +392,7 @@ export async function procesarAnalisisCtlStreaming({
   usuarioId = USUARIO_ID,
   idioma = "es",
   onProgreso,
+  signal,
 }) {
   const formData = new FormData()
   formData.append("archivoPdf", archivoPdf)
@@ -274,6 +406,7 @@ export async function procesarAnalisisCtlStreaming({
   const response = await fetch(`${API_BASE}/procesar-sse`, conToken({
     method: "POST",
     body: formData,
+    signal,
   }))
 
   if (!response.ok || !response.body) {
@@ -373,15 +506,18 @@ export async function enviarReporteWord(analisisId, correo = null) {
   return request(`/envia-word/${analisisId}${query}`, { method: "POST" }, "json", 0)
 }
 
-export async function obtenerHistorial() {
-  const token = localStorage.getItem("token") || localStorage.getItem("authToken")
+export async function obtenerAnalisisPorId(analisisId) {
+  return request(`/${analisisId}`, { method: "GET" })
+}
+
+export async function obtenerHistorial(page = 1, pageSize = 20) {
+  const token = obtenerToken()
 
   if (!token) {
-    console.warn("[Aukaria API] No hay token en localStorage para consultar historial.")
     return []
   }
 
-  const response = await fetch(`${API_BASE}/historial`, {
+  const response = await fetch(`${API_BASE}/historial?page=${page}&pageSize=${pageSize}`, {
     method: "GET",
     headers: {
       "Content-Type": "application/json",

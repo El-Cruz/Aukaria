@@ -9,5 +9,5 @@ public interface IUsuarioRepository
     Task<Usuario?> ObtenerPorIdAsync(Guid id, CancellationToken cancellationToken = default);
     Task<Usuario> CrearAsync(Usuario usuario, CancellationToken cancellationToken = default);
     Task ActualizarAsync(Usuario usuario, CancellationToken cancellationToken = default);
-    Task<List<Empresa>> ObtenerEmpresasAsync(CancellationToken cancellationToken = default);
+    Task<Empresa?> ObtenerEmpresaPorIdAsync(Guid empresaId, CancellationToken cancellationToken = default);
 }

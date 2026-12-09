@@ -1,9 +1,10 @@
-import { useState } from "react"
+import { Suspense, lazy, useState } from "react"
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
-import AnalysisDashboard from "./AnalysisDashboard"
 import PdfUploadZone from "./PdfUploadZone"
 import RightSidebar from "./RightSidebar"
 import { useLanguage } from "../i18n/LanguageContext"
+
+const AnalysisDashboard = lazy(() => import("./AnalysisDashboard"))
 
 const spring = { type: "spring", bounce: 0, duration: 0.35 }
 
@@ -52,6 +53,7 @@ export default function MainAppView({
   analisis = null,
   preAnalisisData = null,
   historial = [],
+  isProcessing = false,
   onAnalyze = () => {},
   onReabrir = () => {},
   onNuevoEstudio = () => {},
@@ -152,7 +154,7 @@ export default function MainAppView({
                     animate={reduce ? { opacity: 1 } : { opacity: 1, y: 0 }}
                     transition={{ ...spring, delay: 0.12 }}
                   >
-                    <PdfUploadZone onAnalyze={onAnalyze} />
+                    <PdfUploadZone onAnalyze={onAnalyze} isProcessing={isProcessing} />
                   </motion.div>
 
                   <motion.section
@@ -234,7 +236,9 @@ export default function MainAppView({
                   exit={{ opacity: 0, y: -12 }}
                   transition={spring}
                 >
-                  <AnalysisDashboard analisis={analisis} preAnalisisData={preAnalisisData} onDownload={onDownload} onDownloadAnexo={onDownloadAnexo} onEnviarPorCorreo={onEnviarPorCorreo} />
+                  <Suspense fallback={<div className="flex items-center justify-center py-16"><div className="h-8 w-8 animate-spin rounded-full border-2 border-neutral-300 border-t-[var(--brand-g1)]" /></div>}>
+                    <AnalysisDashboard analisis={analisis} preAnalisisData={preAnalisisData} onDownload={onDownload} onDownloadAnexo={onDownloadAnexo} onEnviarPorCorreo={onEnviarPorCorreo} />
+                  </Suspense>
                 </motion.div>
               )}
             </AnimatePresence>

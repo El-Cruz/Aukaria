@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Aukaria.Application.Interfaces;
 using Aukaria.Domain.Enums;
 using Aukaria.Domain.Models;
@@ -5,6 +6,8 @@ using Aukaria.Infrastructure.Services.Builders;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Wordprocessing;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Aukaria.Infrastructure.Services;
 
@@ -47,18 +50,41 @@ public sealed class DiagnosticoWordGeneratorService : IDiagnosticoWordGeneratorS
         "Aviso Legal: El presente diagnóstico se limita a la revisión documental y aportada. Aukaria no " +
         "realiza consultas en listas restrictivas (OFAC) ni antecedentes judiciales.";
 
+    private readonly ILogger<DiagnosticoWordGeneratorService> _logger;
+
+    public DiagnosticoWordGeneratorService(ILogger<DiagnosticoWordGeneratorService>? logger = null)
+    {
+        _logger = logger ?? NullLogger<DiagnosticoWordGeneratorService>.Instance;
+    }
+
     public Task<byte[]> GenerarDiagnosticoWordAsync(
         DiagnosticoPredialModel model,
         CancellationToken cancellationToken = default)
     {
-        return Task.Run(() => GenerarDiagnostico(model, cancellationToken), cancellationToken);
+        return Task.Run(() =>
+        {
+            var sw = Stopwatch.StartNew();
+            byte[] bytes = GenerarDiagnostico(model, cancellationToken);
+            sw.Stop();
+            _logger.LogInformation("Documento DOCX diagnóstico generado en {DuracionMs} ms ({Bytes} bytes).",
+                sw.ElapsedMilliseconds, bytes.Length);
+            return bytes;
+        }, cancellationToken);
     }
 
     public Task<byte[]> GenerarAnexoTractoWordAsync(
         DiagnosticoPredialModel model,
         CancellationToken cancellationToken = default)
     {
-        return Task.Run(() => GenerarAnexoTracto(model, cancellationToken), cancellationToken);
+        return Task.Run(() =>
+        {
+            var sw = Stopwatch.StartNew();
+            byte[] bytes = GenerarAnexoTracto(model, cancellationToken);
+            sw.Stop();
+            _logger.LogInformation("Documento DOCX anexo de tracto generado en {DuracionMs} ms ({Bytes} bytes).",
+                sw.ElapsedMilliseconds, bytes.Length);
+            return bytes;
+        }, cancellationToken);
     }
 
     private static byte[] GenerarAnexoTracto(DiagnosticoPredialModel model, CancellationToken ct)
@@ -363,7 +389,10 @@ public sealed class DiagnosticoWordGeneratorService : IDiagnosticoWordGeneratorS
         {
             if (NoVacio(alerta.Descripcion))
             {
-                CrearCuerpoJustificado(body, $"• {Valor(alerta.NivelRiesgo)}: {alerta.Descripcion}", negrita: false);
+                string linea = NoVacio(alerta.Titulo)
+                    ? $"• [{Valor(alerta.NivelRiesgo)}] {alerta.Titulo.Trim()}: {alerta.Descripcion}"
+                    : $"• {Valor(alerta.NivelRiesgo)}: {alerta.Descripcion}";
+                CrearCuerpoJustificado(body, linea, negrita: false);
             }
         }
         body.Append(CrearParrafoSeparador());

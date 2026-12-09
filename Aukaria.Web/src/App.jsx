@@ -1,25 +1,31 @@
-import { useEffect, useRef, useState } from "react"
+import { Suspense, lazy, useEffect, useRef, useState } from "react"
 import { AnimatePresence, motion } from "framer-motion"
 import Navbar from "./components/Navbar"
-import LandingPage from "./components/LandingPage"
 import MainAppView from "./components/MainAppView"
 import LoginModal from "./components/LoginModal"
 import ProcessingOverlay from "./components/ProcessingOverlay"
 import FloatingAnalysisTracker from "./components/FloatingAnalysisTracker"
 import CompletionToast from "./components/CompletionToast"
 import TopographyBackground from "./components/TopographyBackground"
-import { useLanguage } from "./i18n/LanguageContext"
+import { useLanguage, useT } from "./i18n/LanguageContext"
 import {
   descargarReporteWord,
   descargarAnexoTractoWord,
-  procesarAnalisisCtlStreaming,
+  iniciarAnalisisJob,
+  suscribirProgresoJob,
   obtenerUsuarioActual,
+  obtenerAnalisisPorId,
   enviarReporteWord,
   cerrarSesion,
   obtenerHistorial,
   guardarToken,
   obtenerToken,
 } from "./services/apiService"
+
+const ACTIVE_JOB_KEY = "aukaria_active_job_id"
+const ACTIVE_JOB_BG_KEY = "aukaria_active_job_bg"
+
+const LandingPage = lazy(() => import("./components/LandingPage"))
 
 const fade = { duration: 0.3 }
 const spring = { type: "spring", stiffness: 400, damping: 30 }
@@ -199,6 +205,14 @@ function App() {
   const errorTimerRef = useRef(null)
   const pendienteRef = useRef(null)
   const segundoPlanoRef = useRef(false)
+  const processingRef = useRef(false)
+  const analysisAbortRef = useRef(null)
+
+  useEffect(() => {
+    return () => {
+      analysisAbortRef.current?.abort()
+    }
+  }, [])
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
@@ -242,6 +256,7 @@ function App() {
         setPaso("app")
         window.history.replaceState({}, document.title, window.location.pathname)
         cargarHistorial()
+        retomarJobActivo()
         return
       } catch (err) {
         console.error("Error al procesar el token de autenticación:", err)
@@ -253,6 +268,7 @@ function App() {
         setUsuario(normalizarUsuario(dto))
         setPaso("app")
         cargarHistorial()
+        retomarJobActivo()
       } else {
         setPaso("landing")
       }
@@ -277,57 +293,139 @@ function App() {
     errorTimerRef.current = window.setTimeout(() => setErrorMsg(""), 6000)
   }
 
-  const runAnalysis = async (file, meta, inBackground = false) => {
-    setErrorMsg("")
+  const limpiarJobSession = () => {
+    try {
+      sessionStorage.removeItem(ACTIVE_JOB_KEY)
+      sessionStorage.removeItem(ACTIVE_JOB_BG_KEY)
+    } catch {
+      /* ignore */
+    }
+  }
+
+  const finalizarAnalisisExitoso = (res, meta = null) => {
+    limpiarJobSession()
     setProgresoAnalisis(null)
+    setResultado(res)
+    if (res?.ResumenDeduplicacion) {
+      notificar(res.ResumenDeduplicacion, res.CoherenciaVerificada === false ? "error" : "exito")
+    }
+    const info = extraerInfoPredio(res)
+    setPreAnalisisData((prev) => ({
+      ...(prev || {}),
+      matricula: info.matricula || meta?.preAnalisis?.fmi || prev?.matricula || "",
+      nombrePredio: info.nombrePredio || meta?.preAnalisis?.nombrePredio || prev?.nombrePredio || "",
+      municipio: info.municipio || meta?.preAnalisis?.municipio || prev?.municipio || "",
+      departamento: info.departamento || prev?.departamento || "",
+      orip: info.orip || meta?.preAnalisis?.orip || prev?.orip || "",
+      cedulaCatastral: info.cedulaCatastral || meta?.preAnalisis?.cedulaCatastral || prev?.cedulaCatastral || "",
+    }))
+    setHistorial((prev) => [res, ...prev.filter((h) => h.Id !== res.Id)].slice(0, 6))
+    setIsProcessing(false)
+
+    const corriendoEnSegundoPlano = segundoPlanoRef.current
+    segundoPlanoRef.current = false
+    setEnSegundoPlano(false)
+
+    if (corriendoEnSegundoPlano) {
+      setNotificacionLista(res)
+      reproducirTonoCompletado()
+    } else {
+      setPaso("dashboard")
+    }
+  }
+
+  const seguirJob = async (jobId, meta = null, inBackground = false) => {
+    analysisAbortRef.current?.abort()
+    const controller = new AbortController()
+    analysisAbortRef.current = controller
+    processingRef.current = true
+
+    try {
+      sessionStorage.setItem(ACTIVE_JOB_KEY, jobId)
+      sessionStorage.setItem(ACTIVE_JOB_BG_KEY, inBackground ? "1" : "0")
+    } catch {
+      /* ignore */
+    }
+
+    segundoPlanoRef.current = inBackground
+    setEnSegundoPlano(inBackground)
+    setIsProcessing(true)
+    setProgresoAnalisis({ Etapa: "EnCola", Porcentaje: 5, Mensaje: "En cola de procesamiento…" })
+
+    try {
+      await suscribirProgresoJob(
+        jobId,
+        (progreso) => setProgresoAnalisis(progreso),
+        (res) => finalizarAnalisisExitoso(res, meta),
+        (err) => {
+          limpiarJobSession()
+          setProgresoAnalisis(null)
+          setIsProcessing(false)
+          segundoPlanoRef.current = false
+          setEnSegundoPlano(false)
+          if (err?.name !== "AbortError") {
+            notificar(err?.message || "Error al procesar el análisis jurídico.")
+          }
+        },
+        controller.signal,
+      )
+    } finally {
+      if (analysisAbortRef.current === controller) {
+        analysisAbortRef.current = null
+      }
+      processingRef.current = false
+    }
+  }
+
+  const retomarJobActivo = () => {
+    try {
+      const savedJobId = sessionStorage.getItem(ACTIVE_JOB_KEY)
+      if (!savedJobId) return
+      const savedBg = sessionStorage.getItem(ACTIVE_JOB_BG_KEY) === "1"
+      seguirJob(savedJobId, null, savedBg)
+    } catch {
+      /* ignore */
+    }
+  }
+
+  const runAnalysis = async (file, meta, inBackground = false) => {
+    if (processingRef.current || isProcessing) return
+    processingRef.current = true
+    setErrorMsg("")
+    setProgresoAnalisis({ Etapa: "EnCola", Porcentaje: 2, Mensaje: "Enviando documento a la cola…" })
     segundoPlanoRef.current = inBackground
     setEnSegundoPlano(inBackground)
     setIsProcessing(true)
     try {
-      const res = await procesarAnalisisCtlStreaming({
-        archivoPdf: file,
+      const job = await iniciarAnalisisJob(file, {
         matriculaFmi: meta?.matriculaFmi || "",
-        proposito: "CompraVenta",
+        proposito: meta?.proposito || "CompraVenta",
         tipoDocumento: meta?.tipoDocumento || "CTL",
-        empresaId: usuario?.empresaId,
-        usuarioId: usuario?.usuarioId,
         idioma: langShort,
-        onProgreso: (progreso) => setProgresoAnalisis(progreso),
       })
-      setProgresoAnalisis(null)
-      setResultado(res)
-      if (res?.ResumenDeduplicacion) {
-        notificar(res.ResumenDeduplicacion, res.CoherenciaVerificada === false ? "error" : "exito")
-      }
-      const info = extraerInfoPredio(res)
-      setPreAnalisisData((prev) => ({
-        ...(prev || {}),
-        matricula: info.matricula || meta?.preAnalisis?.fmi || prev?.matricula || "",
-        nombrePredio: info.nombrePredio || meta?.preAnalisis?.nombrePredio || prev?.nombrePredio || "",
-        municipio: info.municipio || meta?.preAnalisis?.municipio || prev?.municipio || "",
-        departamento: info.departamento || prev?.departamento || "",
-        orip: info.orip || meta?.preAnalisis?.orip || prev?.orip || "",
-        cedulaCatastral: info.cedulaCatastral || meta?.preAnalisis?.cedulaCatastral || prev?.cedulaCatastral || "",
-      }))
-      setHistorial((prev) => [res, ...prev.filter((h) => h.Id !== res.Id)].slice(0, 6))
-      setIsProcessing(false)
 
-      const corriendoEnSegundoPlano = segundoPlanoRef.current
-      segundoPlanoRef.current = false
-      setEnSegundoPlano(false)
-
-      if (corriendoEnSegundoPlano) {
-        setNotificacionLista(res)
-        reproducirTonoCompletado()
-      } else {
-        setPaso("dashboard")
+      if (job?.estado === "Completed" && job?.analisisPredialId) {
+        const detalle = await obtenerAnalisisPorId(job.analisisPredialId)
+        finalizarAnalisisExitoso(detalle, meta)
+        processingRef.current = false
+        return
       }
+
+      if (!job?.jobId) {
+        throw new Error("El servidor no devolvió un identificador de trabajo válido.")
+      }
+
+      await seguirJob(job.jobId, meta, inBackground)
     } catch (err) {
+      limpiarJobSession()
       setProgresoAnalisis(null)
       setIsProcessing(false)
       segundoPlanoRef.current = false
       setEnSegundoPlano(false)
-      notificar(err.message || "Error al procesar el análisis jurídico.")
+      processingRef.current = false
+      if (err?.name !== "AbortError") {
+        notificar(err.message || "Error al procesar el análisis jurídico.")
+      }
     }
   }
 
@@ -343,11 +441,21 @@ function App() {
   const pasarASegundoPlano = () => {
     segundoPlanoRef.current = true
     setEnSegundoPlano(true)
+    try {
+      sessionStorage.setItem(ACTIVE_JOB_BG_KEY, "1")
+    } catch {
+      /* ignore */
+    }
   }
 
   const volverAMaximizar = () => {
     segundoPlanoRef.current = false
     setEnSegundoPlano(false)
+    try {
+      sessionStorage.setItem(ACTIVE_JOB_BG_KEY, "0")
+    } catch {
+      /* ignore */
+    }
   }
 
   const verDictamenEnSegundoPlano = () => {
@@ -366,12 +474,23 @@ function App() {
     }
   }
 
-  const handleReabrir = (id) => {
-    const estudio = historial.find((h) => h.Id === id)
-    if (estudio) {
-      setResultado(estudio)
-      setPreAnalisisData(extraerInfoPredio(estudio))
+  const handleReabrir = async (id) => {
+    const estudioLocal = historial.find((h) => h.Id === id)
+    if (estudioLocal?.Resultado) {
+      setResultado(estudioLocal)
+      setPreAnalisisData(extraerInfoPredio(estudioLocal))
       setPaso("dashboard")
+      return
+    }
+    try {
+      const detalle = await obtenerAnalisisPorId(id)
+      if (detalle) {
+        setResultado(detalle)
+        setPreAnalisisData(extraerInfoPredio(detalle))
+        setPaso("dashboard")
+      }
+    } catch (err) {
+      notificar(err.message || "No se pudo cargar el detalle del estudio.")
     }
   }
 
@@ -381,6 +500,8 @@ function App() {
   }
 
   const handleLogout = async () => {
+    analysisAbortRef.current?.abort()
+    limpiarJobSession()
     try {
       await cerrarSesion()
     } catch {
@@ -392,6 +513,8 @@ function App() {
     setHistorial([])
     pendienteRef.current = null
     setPreAnalisisData(null)
+    setIsProcessing(false)
+    processingRef.current = false
     setEnSegundoPlano(false)
     segundoPlanoRef.current = false
     setNotificacionLista(null)
@@ -467,7 +590,9 @@ function App() {
             transition={fade}
             className="relative z-10"
           >
-            <LandingPage onAnalyze={handleAnalyze} onLogin={() => setPaso("login")} />
+            <Suspense fallback={<div className="flex min-h-screen items-center justify-center"><div className="h-8 w-8 animate-spin rounded-full border-2 border-neutral-300 border-t-[var(--brand-g1)]" /></div>}>
+              <LandingPage onAnalyze={handleAnalyze} onLogin={() => setPaso("login")} isProcessing={isProcessing} />
+            </Suspense>
           </motion.div>
         )}
         {paso !== "cargando" && paso !== "landing" && (
@@ -480,6 +605,7 @@ function App() {
                 preAnalisisData={preAnalisisData}
                 historial={historial}
                 usuario={usuario}
+                isProcessing={isProcessing}
                 onAnalyze={runAnalysis}
                 onReabrir={handleReabrir}
                 onNuevoEstudio={handleNuevoEstudio}

@@ -15,6 +15,7 @@ namespace Aukaria.Api.Controllers;
 
 [ApiController]
 [Route("api/AnalisisPredial")]
+[Authorize(AuthenticationSchemes = $"{AukariaAuthExtensions.SessionScheme},{JwtBearerDefaults.AuthenticationScheme}")]
 public sealed class AnalisisPredialController : ControllerBase
 {
     private static readonly JsonSerializerOptions SseJsonOptions = new()
@@ -23,16 +24,22 @@ public sealed class AnalisisPredialController : ControllerBase
     };
 
     private readonly IAnalisisPredialService _analisisService;
+    private readonly IAnalisisJobService _jobService;
     private readonly ILogger<AnalisisPredialController> _logger;
 
-    public AnalisisPredialController(IAnalisisPredialService analisisService, ILogger<AnalisisPredialController> logger)
+    public AnalisisPredialController(
+        IAnalisisPredialService analisisService,
+        IAnalisisJobService jobService,
+        ILogger<AnalisisPredialController> logger)
     {
         _analisisService = analisisService;
+        _jobService = jobService;
         _logger = logger;
     }
 
     [HttpPost("pre-analisis")]
     [Consumes("multipart/form-data")]
+    [RequestSizeLimit(20_971_520)]
     public async Task<IActionResult> PreAnalizar(
         IFormFile archivoPdf,
         [FromForm] Guid empresaId,
@@ -48,20 +55,31 @@ public sealed class AnalisisPredialController : ControllerBase
             return BadRequest("El archivo debe estar en formato PDF.");
         }
 
+        Guid? empresaIdToken = ObtenerEmpresaIdAutenticado();
+        if (empresaIdToken is null)
+        {
+            return Unauthorized("Identificador de empresa no válido en el token.");
+        }
+
         using var stream = archivoPdf.OpenReadStream();
         try
         {
-            var resultado = await _analisisService.PreAnalizarFmiAsync(stream, ObtenerEmpresaId(empresaId), cancellationToken);
+            var resultado = await _analisisService.PreAnalizarFmiAsync(stream, empresaIdToken.Value, cancellationToken);
             return Ok(resultado);
         }
-        catch (PdfInvalidoException)
+        catch (PdfEscaneadoNoSoportadoException ex)
         {
-            return BadRequest("El archivo adjuntado no es un PDF válido o está dañado.");
+            return UnprocessableEntity(new { mensaje = ex.Message });
+        }
+        catch (PdfInvalidoException ex)
+        {
+            return BadRequest(ex.Message);
         }
     }
 
     [HttpPost("procesar")]
     [Consumes("multipart/form-data")]
+    [RequestSizeLimit(20_971_520)]
     public async Task<IActionResult> ProcesarAnalisis(
         IFormFile archivoPdf,
         [FromForm] string? matriculaFmi,
@@ -82,7 +100,13 @@ public sealed class AnalisisPredialController : ControllerBase
             return BadRequest("El archivo debe estar en formato PDF.");
         }
 
-        var (empresaReal, usuarioReal) = ObtenerContexto(empresaId, usuarioId);
+        var contexto = ObtenerContextoAutenticado();
+        if (contexto is null)
+        {
+            return Unauthorized("Token inválido: faltan claims de empresa o usuario.");
+        }
+
+        var (empresaReal, usuarioReal) = contexto.Value;
 
         var solicitud = new SolicitudAnalisisRequestDto
         {
@@ -100,14 +124,202 @@ public sealed class AnalisisPredialController : ControllerBase
             var resultado = await _analisisService.ProcesarAnalisisCtlAsync(solicitud, stream, cancellationToken);
             return Ok(resultado);
         }
-        catch (PdfInvalidoException)
+        catch (PdfEscaneadoNoSoportadoException ex)
         {
-            return BadRequest("El archivo adjuntado no es un PDF válido o está dañado.");
+            return UnprocessableEntity(new { mensaje = ex.Message });
+        }
+        catch (PdfInvalidoException ex)
+        {
+            return BadRequest(ex.Message);
+        }
+    }
+
+    [HttpPost("jobs")]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(20_971_520)]
+    public async Task<IActionResult> EncolarAnalisis(
+        IFormFile archivoPdf,
+        [FromForm] string? matriculaFmi,
+        [FromForm] PropositoAnalisis proposito = PropositoAnalisis.CompraVenta,
+        [FromForm] TipoDocumentoJuridico tipoDocumento = TipoDocumentoJuridico.CTL,
+        [FromForm] string? idioma = "es",
+        CancellationToken cancellationToken = default)
+    {
+        if (archivoPdf is null || archivoPdf.Length == 0)
+        {
+            return BadRequest("Debe adjuntar un archivo PDF válido.");
+        }
+
+        if (!Path.GetExtension(archivoPdf.FileName).Equals(".pdf", StringComparison.OrdinalIgnoreCase))
+        {
+            return BadRequest("El archivo debe estar en formato PDF.");
+        }
+
+        var contexto = ObtenerContextoAutenticado();
+        if (contexto is null)
+        {
+            return Unauthorized("Token inválido: faltan claims de empresa o usuario.");
+        }
+
+        var (empresaReal, usuarioReal) = contexto.Value;
+        var solicitud = new SolicitudAnalisisRequestDto
+        {
+            MatriculaFMI = matriculaFmi ?? string.Empty,
+            Proposito = proposito,
+            TipoDocumento = tipoDocumento,
+            EmpresaId = empresaReal,
+            UsuarioId = usuarioReal,
+            Idioma = idioma ?? "es"
+        };
+
+        using var stream = archivoPdf.OpenReadStream();
+        try
+        {
+            var (job, _) = await _jobService.EncolarAnalisisAsync(solicitud, archivoPdf.FileName, stream, cancellationToken);
+            var payload = new
+            {
+                jobId = job.JobId,
+                estado = job.Estado.ToString(),
+                etapaActual = job.EtapaActual,
+                progreso = job.PorcentajeProgreso,
+                analisisPredialId = job.AnalisisPredialId,
+                esDuplicado = job.EsDuplicado
+            };
+
+            if (job.Estado == EstadoAnalisisJob.Completed)
+            {
+                return Ok(payload);
+            }
+
+            return Accepted(payload);
+        }
+        catch (PdfInvalidoException ex)
+        {
+            return BadRequest(ex.Message);
+        }
+    }
+
+    [HttpGet("jobs/{jobId:guid}")]
+    public async Task<IActionResult> ObtenerEstadoJob(Guid jobId, CancellationToken cancellationToken = default)
+    {
+        Guid? empresaIdToken = ObtenerEmpresaIdAutenticado();
+        if (empresaIdToken is null)
+        {
+            return Unauthorized("Identificador de empresa no válido en el token.");
+        }
+
+        AnalisisJobResponseDto? job = await _jobService.ObtenerEstadoAsync(jobId, empresaIdToken.Value, cancellationToken);
+        if (job is null)
+        {
+            return NotFound("El trabajo de análisis especificado no fue encontrado.");
+        }
+
+        return Ok(job);
+    }
+
+    [HttpGet("jobs/{jobId:guid}/stream")]
+    public async Task StreamEstadoJob(Guid jobId, CancellationToken cancellationToken = default)
+    {
+        Guid? empresaIdToken = ObtenerEmpresaIdAutenticado();
+        if (empresaIdToken is null)
+        {
+            Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+
+        AnalisisJobResponseDto? job = await _jobService.ObtenerEstadoAsync(jobId, empresaIdToken.Value, cancellationToken);
+        if (job is null)
+        {
+            Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
+        Response.StatusCode = 200;
+        Response.ContentType = "text/event-stream";
+        Response.Headers.CacheControl = "no-cache";
+        Response.Headers.Connection = "keep-alive";
+
+        using var sseLock = new SemaphoreSlim(1, 1);
+        using var heartbeatCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        Task heartbeatTask = EjecutarHeartbeatSseAsync(sseLock, TimeSpan.FromSeconds(10), heartbeatCts.Token);
+
+        try
+        {
+            EstadoAnalisisJob? ultimoEstado = null;
+            string? ultimaEtapa = null;
+            int ultimoProgreso = -1;
+
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                if (job is null)
+                {
+                    await EnviarErrorAsync("El trabajo de análisis dejó de estar disponible.", sseLock);
+                    return;
+                }
+
+                if (job.Estado != ultimoEstado || job.EtapaActual != ultimaEtapa || job.PorcentajeProgreso != ultimoProgreso)
+                {
+                    ultimoEstado = job.Estado;
+                    ultimaEtapa = job.EtapaActual;
+                    ultimoProgreso = job.PorcentajeProgreso;
+
+                    await EnviarEventoAsync("progreso", new ProgresoAnalisisDto
+                    {
+                        Etapa = job.EtapaActual,
+                        Porcentaje = job.PorcentajeProgreso,
+                        Mensaje = job.EtapaActual
+                    }, sseLock);
+                }
+
+                if (job.Estado == EstadoAnalisisJob.Completed)
+                {
+                    if (job.AnalisisPredialId is Guid analisisId)
+                    {
+                        AnalisisPredialResponseDto? detalle = await _analisisService.ObtenerDetallePorIdAsync(
+                            analisisId, empresaIdToken.Value, cancellationToken);
+                        if (detalle is not null)
+                        {
+                            await EnviarEventoAsync("resultado", detalle, sseLock);
+                            return;
+                        }
+                    }
+
+                    await EnviarErrorAsync("El trabajo finalizó pero no se encontró el dictamen generado.", sseLock);
+                    return;
+                }
+
+                if (job.Estado == EstadoAnalisisJob.Failed)
+                {
+                    await EnviarErrorAsync(job.ErrorMensaje ?? "El análisis predial falló durante el procesamiento.", sseLock);
+                    return;
+                }
+
+                await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken);
+                job = await _jobService.ObtenerEstadoAsync(jobId, empresaIdToken.Value, cancellationToken);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Cliente desconectado; puede reconectar al mismo jobId
+        }
+        finally
+        {
+            await heartbeatCts.CancelAsync();
+            try
+            {
+                await heartbeatTask;
+            }
+            catch (OperationCanceledException)
+            {
+                // Finalización esperada del heartbeat
+            }
         }
     }
 
     [HttpPost("procesar-sse")]
+    [Obsolete("Usar POST /api/AnalisisPredial/jobs y GET /api/AnalisisPredial/jobs/{jobId}/stream.")]
     [Consumes("multipart/form-data")]
+    [RequestSizeLimit(20_971_520)]
     public async Task ProcesarAnalisisStreaming(
         IFormFile archivoPdf,
         [FromForm] string? matriculaFmi,
@@ -118,6 +330,13 @@ public sealed class AnalisisPredialController : ControllerBase
         [FromForm] string? idioma = "es",
         CancellationToken cancellationToken = default)
     {
+        var contexto = ObtenerContextoAutenticado();
+        if (contexto is null)
+        {
+            Response.StatusCode = StatusCodes.Status401Unauthorized;
+            return;
+        }
+
         Response.StatusCode = 200;
         Response.ContentType = "text/event-stream";
         Response.Headers.CacheControl = "no-cache";
@@ -135,7 +354,7 @@ public sealed class AnalisisPredialController : ControllerBase
             return;
         }
 
-        var (empresaReal, usuarioReal) = ObtenerContexto(empresaId, usuarioId);
+        var (empresaReal, usuarioReal) = contexto.Value;
 
         var solicitud = new SolicitudAnalisisRequestDto
         {
@@ -148,35 +367,89 @@ public sealed class AnalisisPredialController : ControllerBase
         };
 
         using var stream = archivoPdf.OpenReadStream();
+        using var sseLock = new SemaphoreSlim(1, 1);
+        using var heartbeatCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        Task heartbeatTask = EjecutarHeartbeatSseAsync(sseLock, TimeSpan.FromSeconds(12), heartbeatCts.Token);
+
         try
         {
             var resultado = await _analisisService.ProcesarAnalisisCtlStreamingAsync(
                 solicitud,
                 stream,
-                progreso => EnviarEventoAsync("progreso", progreso),
+                progreso => EnviarEventoAsync("progreso", progreso, sseLock),
                 cancellationToken);
 
-            await EnviarEventoAsync("resultado", resultado);
+            await EnviarEventoAsync("resultado", resultado, sseLock);
         }
-        catch (PdfInvalidoException)
+        catch (PdfEscaneadoNoSoportadoException ex)
         {
-            await EnviarErrorAsync("El archivo adjuntado no es un PDF válido o está dañado.");
+            await EnviarErrorAsync(ex.Message, sseLock);
+        }
+        catch (PdfInvalidoException ex)
+        {
+            await EnviarErrorAsync(ex.Message, sseLock);
         }
         catch (OperationCanceledException)
         {
-            await EnviarErrorAsync("La solicitud fue cancelada por el cliente.");
+            await EnviarErrorAsync("La solicitud fue cancelada por el cliente.", sseLock);
         }
         catch (Exception ex)
         {
-            await EnviarErrorAsync(ex.Message);
+            await EnviarErrorAsync(ex.Message, sseLock);
+        }
+        finally
+        {
+            await heartbeatCts.CancelAsync();
+            try
+            {
+                await heartbeatTask;
+            }
+            catch (OperationCanceledException)
+            {
+                // Finalización esperada del heartbeat
+            }
         }
     }
 
-    private async Task EnviarEventoAsync(string evento, object data)
+    private async Task EjecutarHeartbeatSseAsync(SemaphoreSlim sseLock, TimeSpan intervalo, CancellationToken token)
+    {
+        byte[] pingBytes = Encoding.UTF8.GetBytes(": ping\n\n");
+        using var timer = new PeriodicTimer(intervalo);
+        while (await timer.WaitForNextTickAsync(token))
+        {
+            await sseLock.WaitAsync(token);
+            try
+            {
+                await Response.Body.WriteAsync(pingBytes, token);
+                await Response.Body.FlushAsync(token);
+            }
+            finally
+            {
+                sseLock.Release();
+            }
+        }
+    }
+
+    private async Task EnviarEventoAsync(string evento, object data, SemaphoreSlim? sseLock = null)
     {
         byte[] bytes = ConstruirBloqueSse(evento, data);
-        await Response.Body.WriteAsync(bytes);
-        await Response.Body.FlushAsync();
+        if (sseLock is null)
+        {
+            await Response.Body.WriteAsync(bytes);
+            await Response.Body.FlushAsync();
+            return;
+        }
+
+        await sseLock.WaitAsync();
+        try
+        {
+            await Response.Body.WriteAsync(bytes);
+            await Response.Body.FlushAsync();
+        }
+        finally
+        {
+            sseLock.Release();
+        }
     }
 
     private static byte[] ConstruirBloqueSse(string evento, object data)
@@ -186,33 +459,57 @@ public sealed class AnalisisPredialController : ControllerBase
         return Encoding.UTF8.GetBytes(bloque);
     }
 
-    private async Task EnviarErrorAsync(string detalle)
+    private async Task EnviarErrorAsync(string detalle, SemaphoreSlim? sseLock = null)
     {
-        await EnviarEventoAsync("error", new { detalle });
+        await EnviarEventoAsync("error", new { detalle }, sseLock);
     }
 
     [HttpGet("historial")]
-    [Authorize(AuthenticationSchemes = $"{AukariaAuthExtensions.SessionScheme},{JwtBearerDefaults.AuthenticationScheme}")]
-    public async Task<IActionResult> ObtenerHistorial(CancellationToken cancellationToken = default)
+    public async Task<IActionResult> ObtenerHistorial(
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 20,
+        CancellationToken cancellationToken = default)
     {
-        var userIdClaim = User.FindFirstValue(ClaimTypes.NameIdentifier)
-                      ?? User.FindFirstValue("sub");
-
-        if (string.IsNullOrEmpty(userIdClaim) || !Guid.TryParse(userIdClaim, out var usuarioId))
+        Guid? usuarioId = ObtenerUsuarioIdAutenticado();
+        if (usuarioId is null)
         {
             return Unauthorized("Identificador de usuario no válido en el token.");
         }
 
-        var historial = await _analisisService.ObtenerHistorialAsync(usuarioId, cancellationToken);
+        var historial = await _analisisService.ObtenerHistorialAsync(usuarioId.Value, page, pageSize, cancellationToken);
         return Ok(historial);
+    }
+
+    [HttpGet("{id:guid}")]
+    public async Task<IActionResult> ObtenerPorId(Guid id, CancellationToken cancellationToken = default)
+    {
+        Guid? empresaIdToken = ObtenerEmpresaIdAutenticado();
+        if (empresaIdToken is null)
+        {
+            return Unauthorized("Identificador de empresa no válido en el token.");
+        }
+
+        AnalisisPredialResponseDto? detalle = await _analisisService.ObtenerDetallePorIdAsync(id, empresaIdToken.Value, cancellationToken);
+        if (detalle is null)
+        {
+            return NotFound("El análisis predial especificado no fue encontrado.");
+        }
+
+        return Ok(detalle);
     }
 
     [HttpGet("descargar-word/{id:guid}")]
     public async Task<IActionResult> DescargarReporteWord(Guid id, CancellationToken cancellationToken = default)
     {
+        Guid? empresaIdToken = ObtenerEmpresaIdAutenticado();
+        if (empresaIdToken is null)
+        {
+            return Unauthorized("Identificador de empresa no válido en el token.");
+        }
+
         try
         {
-            ReporteWordDto reporte = await _analisisService.DescargarReporteWordAsync(id, cancellationToken);
+            ReporteWordDto reporte = await _analisisService.DescargarReporteWordAsync(id, empresaIdToken.Value, cancellationToken);
             return File(
                 reporte.Archivo,
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -227,9 +524,15 @@ public sealed class AnalisisPredialController : ControllerBase
     [HttpGet("descargar-anexo-tracto/{id:guid}")]
     public async Task<IActionResult> DescargarAnexoTracto(Guid id, CancellationToken cancellationToken = default)
     {
+        Guid? empresaIdToken = ObtenerEmpresaIdAutenticado();
+        if (empresaIdToken is null)
+        {
+            return Unauthorized("Identificador de empresa no válido en el token.");
+        }
+
         try
         {
-            ReporteWordDto reporte = await _analisisService.DescargarAnexoTractoWordAsync(id, cancellationToken);
+            ReporteWordDto reporte = await _analisisService.DescargarAnexoTractoWordAsync(id, empresaIdToken.Value, cancellationToken);
             return File(
                 reporte.Archivo,
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -247,6 +550,12 @@ public sealed class AnalisisPredialController : ControllerBase
         [FromQuery] string? correo = null,
         CancellationToken cancellationToken = default)
     {
+        Guid? empresaIdToken = ObtenerEmpresaIdAutenticado();
+        if (empresaIdToken is null)
+        {
+            return Unauthorized("Identificador de empresa no válido en el token.");
+        }
+
         string? email = !string.IsNullOrWhiteSpace(correo)
             ? correo.Trim()
             : (User.FindFirstValue(ClaimTypes.Email) ?? User.FindFirstValue("email"));
@@ -259,7 +568,7 @@ public sealed class AnalisisPredialController : ControllerBase
 
         try
         {
-            await _analisisService.EnviarReportePorCorreoAsync(id, email, cancellationToken);
+            await _analisisService.EnviarReportePorCorreoAsync(id, empresaIdToken.Value, email, cancellationToken);
             return Ok(new { mensaje = $"Reporte enviado a {email}." });
         }
         catch (KeyNotFoundException)
@@ -272,22 +581,27 @@ public sealed class AnalisisPredialController : ControllerBase
         }
     }
 
-    private (Guid empresaId, Guid usuarioId) ObtenerContexto(Guid empresaFallback, Guid usuarioFallback)
+    private (Guid empresaId, Guid usuarioId)? ObtenerContextoAutenticado()
     {
-        Guid empresaId = ObtenerEmpresaId(empresaFallback);
-        Guid usuarioId = ObtenerUsuarioId(usuarioFallback);
-        return (empresaId, usuarioId);
+        Guid? empresaId = ObtenerEmpresaIdAutenticado();
+        Guid? usuarioId = ObtenerUsuarioIdAutenticado();
+        if (empresaId is null || usuarioId is null)
+        {
+            return null;
+        }
+        return (empresaId.Value, usuarioId.Value);
     }
 
-    private Guid ObtenerEmpresaId(Guid fallback)
+    private Guid? ObtenerEmpresaIdAutenticado()
     {
         string? empresaClaim = User.FindFirstValue(AukariaAuthExtensions.ClaimEmpresaId);
-        return Guid.TryParse(empresaClaim, out Guid id) ? id : fallback;
+        return Guid.TryParse(empresaClaim, out Guid id) ? id : null;
     }
 
-    private Guid ObtenerUsuarioId(Guid fallback)
+    private Guid? ObtenerUsuarioIdAutenticado()
     {
-        string? sub = User.FindFirstValue(ClaimTypes.NameIdentifier);
-        return Guid.TryParse(sub, out Guid id) ? id : fallback;
+        string? sub = User.FindFirstValue(ClaimTypes.NameIdentifier)
+                      ?? User.FindFirstValue("sub");
+        return Guid.TryParse(sub, out Guid id) ? id : null;
     }
 }

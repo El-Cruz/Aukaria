@@ -1,11 +1,12 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using Aukaria.Application.Interfaces;
-using Aukaria.Application.Options;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
+using Polly;
+using Polly.Retry;
 
 namespace Aukaria.Infrastructure.Services;
 
@@ -14,20 +15,20 @@ public sealed class EmailService : IEmailService
     private const string ResendEndpoint = "https://api.resend.com/emails";
     private const string DefaultFrom = "Aukaria Notificaciones <notificaciones@mail.aukaria.com>";
 
-    private static readonly HttpClient _defaultHttpClient = new();
     private readonly HttpClient _httpClient;
     private readonly IConfiguration? _configuration;
     private readonly ILogger<EmailService> _logger;
+    private readonly ResiliencePipeline<HttpResponseMessage> _resiliencePipeline;
 
     public EmailService(
+        HttpClient httpClient,
         ILogger<EmailService> logger,
-        IConfiguration? configuration = null,
-        IOptions<EmailOptions>? options = null,
-        HttpClient? httpClient = null)
+        IConfiguration? configuration = null)
     {
+        _httpClient = httpClient;
         _logger = logger;
         _configuration = configuration;
-        _httpClient = httpClient ?? _defaultHttpClient;
+        _resiliencePipeline = CrearPipelineResiliencia();
     }
 
     public async Task<bool> EnviarOtpAsync(string destinatario, string codigoOtp, CancellationToken cancellationToken = default)
@@ -91,18 +92,23 @@ public sealed class EmailService : IEmailService
         }
 
         string json = JsonSerializer.Serialize(payload);
-        using var request = new HttpRequestMessage(HttpMethod.Post, ResendEndpoint)
-        {
-            Content = new StringContent(json, Encoding.UTF8, "application/json")
-        };
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey.Trim());
+        string bearerToken = apiKey.Trim();
 
         _logger.LogInformation("[RESEND] Enviando correo a {Destinatario} con asunto '{Subject}'", destinatario, subject);
 
         HttpResponseMessage response;
         try
         {
-            response = await _httpClient.SendAsync(request, cancellationToken);
+            response = await _resiliencePipeline.ExecuteAsync(async token =>
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Post, ResendEndpoint)
+                {
+                    Content = new StringContent(json, Encoding.UTF8, "application/json")
+                };
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
+
+                return await _httpClient.SendAsync(request, token);
+            }, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -115,15 +121,56 @@ public sealed class EmailService : IEmailService
             throw;
         }
 
-        if (!response.IsSuccessStatusCode)
+        using (response)
         {
-            string errorDetalle = await response.Content.ReadAsStringAsync(cancellationToken);
-            _logger.LogError("[RESEND ERROR] Falló el envío de correo a {Destinatario}. Status: {StatusCode}, Detalle: {Detalle}",
-                destinatario, response.StatusCode, errorDetalle);
-            throw new HttpRequestException($"Error de Resend API al enviar a {destinatario} [{response.StatusCode}]: {errorDetalle}");
-        }
+            if (!response.IsSuccessStatusCode)
+            {
+                string errorDetalle = await response.Content.ReadAsStringAsync(cancellationToken);
+                _logger.LogError("[RESEND ERROR] Falló el envío de correo a {Destinatario}. Status: {StatusCode}, Detalle: {Detalle}",
+                    destinatario, response.StatusCode, errorDetalle);
+                throw new HttpRequestException($"Error de Resend API al enviar a {destinatario} [{response.StatusCode}]: {errorDetalle}");
+            }
 
-        _logger.LogInformation("[RESEND SUCCESS] Correo enviado exitosamente a {Destinatario}.", destinatario);
-        return true;
+            _logger.LogInformation("[RESEND SUCCESS] Correo enviado exitosamente a {Destinatario}.", destinatario);
+            return true;
+        }
+    }
+
+    private static bool EsEstadoTransitorio(HttpStatusCode statusCode)
+    {
+        int code = (int)statusCode;
+        return statusCode == HttpStatusCode.TooManyRequests || code >= 500;
+    }
+
+    private static ResiliencePipeline<HttpResponseMessage> CrearPipelineResiliencia()
+    {
+        var retryOptions = new RetryStrategyOptions<HttpResponseMessage>
+        {
+            ShouldHandle = args =>
+            {
+                if (args.Outcome.Exception is HttpRequestException)
+                {
+                    return ValueTask.FromResult(true);
+                }
+                if (args.Outcome.Exception is TaskCanceledException tce && !tce.CancellationToken.IsCancellationRequested)
+                {
+                    return ValueTask.FromResult(true);
+                }
+                if (args.Outcome.Result is HttpResponseMessage res && EsEstadoTransitorio(res.StatusCode))
+                {
+                    res.Dispose();
+                    return ValueTask.FromResult(true);
+                }
+                return ValueTask.FromResult(false);
+            },
+            MaxRetryAttempts = 2,
+            Delay = TimeSpan.FromSeconds(1),
+            BackoffType = DelayBackoffType.Exponential,
+            UseJitter = true
+        };
+
+        return new ResiliencePipelineBuilder<HttpResponseMessage>()
+            .AddRetry(retryOptions)
+            .Build();
     }
 }

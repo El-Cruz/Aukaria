@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Authentication.Google;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace Aukaria.Api.Controllers;
 
@@ -90,6 +91,7 @@ public sealed class AuthController : ControllerBase
 
     [HttpPost("solicitar-otp")]
     [AllowAnonymous]
+    [EnableRateLimiting("OtpRateLimit")]
     public async Task<IActionResult> SolicitarOtp([FromBody] SolicitarOtpRequestDto request, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(request.Email) || !request.Email.Contains('@'))
@@ -103,6 +105,7 @@ public sealed class AuthController : ControllerBase
 
     [HttpPost("verificar-otp")]
     [AllowAnonymous]
+    [EnableRateLimiting("OtpRateLimit")]
     public async Task<IActionResult> VerificarOtp([FromBody] VerificarOtpRequestDto request, CancellationToken cancellationToken)
     {
         try
@@ -137,8 +140,8 @@ public sealed class AuthController : ControllerBase
             return Unauthorized();
         }
 
-        var empresas = await _usuarioRepository.ObtenerEmpresasAsync(cancellationToken);
-        string? empresaNombre = empresas.FirstOrDefault(e => e.Id == usuario.EmpresaId)?.Nombre;
+        var empresa = await _usuarioRepository.ObtenerEmpresaPorIdAsync(usuario.EmpresaId, cancellationToken);
+        string? empresaNombre = empresa?.Nombre;
 
         return Ok(new UsuarioSesionDto
         {

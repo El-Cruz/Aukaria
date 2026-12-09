@@ -6,6 +6,34 @@ namespace Aukaria.Application.Mappers;
 
 public static class AnalisisPredialMapper
 {
+    public const string ObservacionAmbientalRunapEs =
+        "Verificación en RUNAP: Se recomienda validar de forma preventiva la ubicación geográfica del predio en el portal oficial del RUNAP (Registro Único Nacional de Áreas Protegidas), a fin de descartar solapamientos con zonas de conservación estricta o parques naturales no susceptibles de intervención.";
+
+    public const string ObservacionAmbientalRunapEn =
+        "RUNAP Verification: It is recommended to verify the property's geographic location on the official RUNAP portal (National Registry of Protected Areas) to rule out overlaps with strict conservation zones or natural parks.";
+
+    public const string ExclusionResponsabilidadEs =
+        "Alcance del Estudio y Antecedentes: El presente diagnóstico constituye un análisis estrictamente registral y catastral. La plataforma y el equipo consultor no realizan consultas ni validaciones en bases de datos judiciales, antecedentes penales ni listas restrictivas (OFAC), recayendo la debida diligencia sobre las partes que suscriban eventuales acuerdos o negociaciones directas.";
+
+    public const string ExclusionResponsabilidadEn =
+        "Scope of Study & Background: This diagnosis constitutes a strictly cadastral and registry-based review. The platform and consulting team do not query judicial databases, criminal records, or restrictive lists (OFAC); due diligence rests on the parties entering into any direct agreements or negotiations.";
+
+    public static void AplicarClausulasDeterministas(AnalisisResultadoJsonDto dto, string idioma = "es")
+    {
+        if (dto is null) return;
+        bool en = !string.IsNullOrWhiteSpace(idioma) && idioma.Trim().StartsWith("en", StringComparison.OrdinalIgnoreCase);
+
+        if (string.IsNullOrWhiteSpace(dto.ObservacionAmbiental))
+        {
+            dto.ObservacionAmbiental = en ? ObservacionAmbientalRunapEn : ObservacionAmbientalRunapEs;
+        }
+
+        if (string.IsNullOrWhiteSpace(dto.ExclusionResponsabilidad))
+        {
+            dto.ExclusionResponsabilidad = en ? ExclusionResponsabilidadEn : ExclusionResponsabilidadEs;
+        }
+    }
+
     public static DiagnosticoPredialModel ToDomainModel(this AnalisisResultadoJsonDto dto)
     {
         if (dto is null) return new DiagnosticoPredialModel();
@@ -28,17 +56,27 @@ public static class AnalisisPredialMapper
                 Numero = a.NumeroAnotacion,
                 Fecha = a.Fecha,
                 Tipo = a.Especificacion,
-                Descripcion = a.NaturalezaJuridica
+                Descripcion = a.NaturalezaJuridica,
+                CodigoSnr = a.CodigoSnr,
+                HechoRegistral = a.HechoRegistral,
+                AnalisisJuridico = a.AnalisisJuridico,
+                EsGravamen = a.EsGravamen,
+                EsMedidaCautelar = a.EsMedidaCautelar
             }).ToList() ?? new List<AnotacionModel>(),
             AlertasJuridicas = dto.AlertasJuridicas?.Select(a => new AlertaJuridicaModel
             {
+                Titulo = a.Titulo,
                 NivelRiesgo = a.NivelRiesgo,
                 Descripcion = a.Descripcion,
                 Recomendacion = a.Recomendacion
             }).ToList() ?? new List<AlertaJuridicaModel>(),
             Observaciones = dto.Observaciones?.ToList() ?? new List<string>(),
-            ObservacionAmbiental = dto.ObservacionAmbiental,
-            ExclusionResponsabilidad = dto.ExclusionResponsabilidad,
+            ObservacionAmbiental = string.IsNullOrWhiteSpace(dto.ObservacionAmbiental)
+                ? ObservacionAmbientalRunapEs
+                : dto.ObservacionAmbiental,
+            ExclusionResponsabilidad = string.IsNullOrWhiteSpace(dto.ExclusionResponsabilidad)
+                ? ExclusionResponsabilidadEs
+                : dto.ExclusionResponsabilidad,
             NumeroEscritura = dto.NumeroEscritura,
             Notaria = dto.Notaria,
             CiudadNotaria = dto.CiudadNotaria,
@@ -69,12 +107,14 @@ public static class AnalisisPredialMapper
             RegimenPropiedadAnalisis = dto.RegimenPropiedadAnalisis,
             TradicionActos = dto.TradicionActos?.Select(t => new TradicionActoModel
             {
-                NumeroEscritura = t.NumeroAnotacion,
+                Anio = t.Anio,
+                NumeroAnotacion = t.NumeroAnotacion,
                 Fecha = t.Fecha,
-                Notaria = t.CodigoSnr,
-                Otorgante = t.ActoJuridico,
-                Adquirente = t.CadenaDeDominio,
-                Cuantia = t.AnalisisJuridico
+                CodigoSnr = t.CodigoSnr,
+                ActoJuridico = t.ActoJuridico,
+                CadenaDeDominio = t.CadenaDeDominio,
+                AnalisisJuridico = t.AnalisisJuridico,
+                AnalisisImpacto = t.AnalisisImpacto
             }).ToList() ?? new List<TradicionActoModel>(),
             CertificacionTracto = dto.CertificacionTracto,
             DiagnosticoEjecutivo = dto.DiagnosticoEjecutivo,
@@ -104,10 +144,16 @@ public static class AnalisisPredialMapper
                 NumeroAnotacion = a.Numero,
                 Fecha = a.Fecha,
                 Especificacion = a.Tipo,
-                NaturalezaJuridica = a.Descripcion
+                NaturalezaJuridica = a.Descripcion,
+                CodigoSnr = a.CodigoSnr,
+                HechoRegistral = a.HechoRegistral,
+                AnalisisJuridico = a.AnalisisJuridico,
+                EsGravamen = a.EsGravamen,
+                EsMedidaCautelar = a.EsMedidaCautelar
             }).ToList() ?? new List<AnotacionDto>(),
             AlertasJuridicas = model.AlertasJuridicas?.Select(a => new AlertaJuridicaDto
             {
+                Titulo = a.Titulo,
                 NivelRiesgo = a.NivelRiesgo,
                 Descripcion = a.Descripcion,
                 Recomendacion = a.Recomendacion
@@ -145,12 +191,14 @@ public static class AnalisisPredialMapper
             RegimenPropiedadAnalisis = model.RegimenPropiedadAnalisis,
             TradicionActos = model.TradicionActos?.Select(t => new TradicionActoDto
             {
-                NumeroAnotacion = t.NumeroEscritura,
+                Anio = t.Anio,
+                NumeroAnotacion = !string.IsNullOrWhiteSpace(t.NumeroAnotacion) ? t.NumeroAnotacion : t.NumeroEscritura,
                 Fecha = t.Fecha,
-                CodigoSnr = t.Notaria,
-                ActoJuridico = t.Otorgante,
-                CadenaDeDominio = t.Adquirente,
-                AnalisisJuridico = t.Cuantia
+                CodigoSnr = t.CodigoSnr,
+                ActoJuridico = !string.IsNullOrWhiteSpace(t.ActoJuridico) ? t.ActoJuridico : t.Otorgante,
+                CadenaDeDominio = !string.IsNullOrWhiteSpace(t.CadenaDeDominio) ? t.CadenaDeDominio : t.Adquirente,
+                AnalisisJuridico = t.AnalisisJuridico,
+                AnalisisImpacto = t.AnalisisImpacto
             }).ToList() ?? new List<TradicionActoDto>(),
             CertificacionTracto = model.CertificacionTracto,
             DiagnosticoEjecutivo = model.DiagnosticoEjecutivo,

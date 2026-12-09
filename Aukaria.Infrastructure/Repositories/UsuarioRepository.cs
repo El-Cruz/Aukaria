@@ -48,10 +48,10 @@ public sealed class UsuarioRepository : IUsuarioRepository
         await _context.SaveChangesAsync(cancellationToken);
     }
 
-    public Task<List<Empresa>> ObtenerEmpresasAsync(CancellationToken cancellationToken = default)
+    public Task<Empresa?> ObtenerEmpresaPorIdAsync(Guid empresaId, CancellationToken cancellationToken = default)
     {
         return _context.Empresas
             .AsNoTracking()
-            .ToListAsync(cancellationToken);
+            .FirstOrDefaultAsync(e => e.Id == empresaId, cancellationToken);
     }
 }

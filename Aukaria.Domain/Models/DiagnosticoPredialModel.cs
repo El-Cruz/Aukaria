@@ -55,10 +55,16 @@ public class AnotacionModel
     public string Fecha { get; set; } = string.Empty;
     public string Tipo { get; set; } = string.Empty;
     public string Descripcion { get; set; } = string.Empty;
+    public string CodigoSnr { get; set; } = string.Empty;
+    public string HechoRegistral { get; set; } = string.Empty;
+    public string AnalisisJuridico { get; set; } = string.Empty;
+    public bool EsGravamen { get; set; }
+    public bool EsMedidaCautelar { get; set; }
 }
 
 public class AlertaJuridicaModel
 {
+    public string Titulo { get; set; } = string.Empty;
     public string NivelRiesgo { get; set; } = string.Empty;
     public string Descripcion { get; set; } = string.Empty;
     public string Recomendacion { get; set; } = string.Empty;
@@ -80,4 +86,11 @@ public class TradicionActoModel
     public string Otorgante { get; set; } = string.Empty;
     public string Adquirente { get; set; } = string.Empty;
     public string Cuantia { get; set; } = string.Empty;
+    public string Anio { get; set; } = string.Empty;
+    public string NumeroAnotacion { get; set; } = string.Empty;
+    public string CodigoSnr { get; set; } = string.Empty;
+    public string ActoJuridico { get; set; } = string.Empty;
+    public string CadenaDeDominio { get; set; } = string.Empty;
+    public string AnalisisJuridico { get; set; } = string.Empty;
+    public string AnalisisImpacto { get; set; } = string.Empty;
 }

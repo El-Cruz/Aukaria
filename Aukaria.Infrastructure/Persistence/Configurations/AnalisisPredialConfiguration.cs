@@ -27,5 +27,6 @@ public class AnalisisPredialConfiguration : IEntityTypeConfiguration<AnalisisPre
 
         builder.HasIndex(a => new { a.MatriculaFMI, a.EmpresaId });
         builder.HasIndex(a => new { a.EmpresaId, a.MatriculaFMI, a.FechaExpedicionCertificado });
+        builder.HasIndex(a => new { a.UsuarioId, a.Reemplazado, a.FechaAnalisis });
     }
 }

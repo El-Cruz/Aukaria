@@ -33,7 +33,9 @@ function PdfIcon({ className = "" }) {
   )
 }
 
-export default function PdfUploadZone({ onAnalyze = () => {} }) {
+const MAX_PDF_BYTES = 20 * 1024 * 1024
+
+export default function PdfUploadZone({ onAnalyze = () => {}, isProcessing = false, requireAuth = false, onRequireAuth = () => {} }) {
   const t = useT()
   const inputRef = useRef(null)
   const reduce = useReducedMotion()
@@ -49,7 +51,38 @@ export default function PdfUploadZone({ onAnalyze = () => {} }) {
   const width = useTransform(progress, (v) => `${v}%`)
 
   const acceptFile = (next) => {
+    if (requireAuth) {
+      onRequireAuth()
+      return
+    }
     if (!next) return
+    const esPdf =
+      next.type === "application/pdf" ||
+      Boolean(next.name && next.name.toLowerCase().endsWith(".pdf"))
+
+    if (!esPdf) {
+      setFile(next)
+      setPre(null)
+      const msg = "Formato no soportado. Adjunta únicamente archivos en formato PDF (.pdf)."
+      errorRef.current = msg
+      setPreError(msg)
+      setPhase("error")
+      progress.set(0)
+      return
+    }
+
+    if (next.size > MAX_PDF_BYTES) {
+      setFile(next)
+      setPre(null)
+      const sizeMbActual = (next.size / (1024 * 1024)).toFixed(2)
+      const msg = `El archivo pesa ${sizeMbActual} MB y excede el límite máximo permitido de 20 MB.`
+      errorRef.current = msg
+      setPreError(msg)
+      setPhase("error")
+      progress.set(0)
+      return
+    }
+
     setFile(next)
     setPre(null)
     setPreError("")
@@ -115,9 +148,22 @@ export default function PdfUploadZone({ onAnalyze = () => {} }) {
         aria-label="Zona de carga de documentos jurídicos"
         animate={isDragging ? { scale: 1.02 } : { scale: 1 }}
         transition={spring}
-        onClick={() => !file && inputRef.current?.click()}
+        onClick={() => {
+          if (requireAuth) {
+            onRequireAuth()
+            return
+          }
+          if (!file) inputRef.current?.click()
+        }}
         onKeyDown={(e) => {
-          if ((e.key === "Enter" || e.key === " ") && !file) inputRef.current?.click()
+          if (e.key === "Enter" || e.key === " ") {
+            if (requireAuth) {
+              e.preventDefault()
+              onRequireAuth()
+              return
+            }
+            if (!file) inputRef.current?.click()
+          }
         }}
         onDragOver={(e) => {
           e.preventDefault()
@@ -127,6 +173,10 @@ export default function PdfUploadZone({ onAnalyze = () => {} }) {
         onDrop={(e) => {
           e.preventDefault()
           setIsDragging(false)
+          if (requireAuth) {
+            onRequireAuth()
+            return
+          }
           acceptFile(e.dataTransfer.files?.[0])
         }}
         className={`relative overflow-hidden rounded-3xl p-8 text-center outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)] transition-colors duration-150 ${
@@ -177,11 +227,15 @@ export default function PdfUploadZone({ onAnalyze = () => {} }) {
                 transition={spring}
                 onClick={(e) => {
                   e.stopPropagation()
+                  if (requireAuth) {
+                    onRequireAuth()
+                    return
+                  }
                   inputRef.current?.click()
                 }}
                 className="mt-6 rounded-full border border-black/15 bg-black/5 px-6 py-2.5 text-sm font-medium text-black hover:bg-black/10"
               >
-                Seleccionar desde el equipo
+                {requireAuth ? "Iniciar sesión para subir PDF" : "Seleccionar desde el equipo"}
               </motion.button>
             </motion.div>
           ) : (
@@ -357,18 +411,20 @@ export default function PdfUploadZone({ onAnalyze = () => {} }) {
                       </motion.button>
                       <motion.button
                         type="button"
-                        whileHover={{ scale: 1.03 }}
-                        whileTap={{ scale: 0.97 }}
+                        disabled={isProcessing}
+                        whileHover={isProcessing ? undefined : { scale: 1.03 }}
+                        whileTap={isProcessing ? undefined : { scale: 0.97 }}
                         transition={spring}
-                        onClick={() =>
+                        onClick={() => {
+                          if (isProcessing) return
                           onAnalyze(file, {
                             matriculaFmi: pre?.fmi || "",
                             analisisIdPrevio: pre?.analisisIdPrevio ?? null,
                             tipoDocumento: pre?.clasificacion?.TipoDocumento || "CTL",
                             preAnalisis: pre,
                           })
-                        }
-                        className="rounded-full bg-[var(--cta)] px-6 py-2.5 text-sm font-semibold text-white shadow-[0_4px_16px_color-mix(in_srgb,var(--cta)_30%,transparent)] hover:bg-[var(--cta-hover)]"
+                        }}
+                        className="rounded-full bg-[var(--cta)] px-6 py-2.5 text-sm font-semibold text-white shadow-[0_4px_16px_color-mix(in_srgb,var(--cta)_30%,transparent)] hover:bg-[var(--cta-hover)] disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         {pre?.accionSugerida === "MismaFecha"
                           ? `${t("upload.analyzeCoherenceBtn")} →`

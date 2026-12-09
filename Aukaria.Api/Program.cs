@@ -1,6 +1,8 @@
 ﻿using System.Security.Claims;
 using System.Text.Json.Serialization;
+using System.Threading.RateLimiting;
 using Aukaria.Api.Auth;
+using Aukaria.Api.Services;
 using Aukaria.Application.Interfaces;
 using Aukaria.Application.Services;
 using Aukaria.Domain.Entities;
@@ -8,6 +10,7 @@ using Aukaria.Infrastructure;
 using Aukaria.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -19,56 +22,24 @@ builder.Services.AddCors(options =>
         var configOrigins = (builder.Configuration["Cors:AllowedOrigins"] ?? "")
             .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
 
-        var explicitOrigins = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
-        {
-            "https://aukaria.com",
-            "https://www.aukaria.com",
-            "http://localhost:5173",
-            "http://localhost:3000"
-        };
-
+        var explicitOrigins = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var origin in configOrigins)
         {
-            explicitOrigins.Add(origin);
+            explicitOrigins.Add(origin.TrimEnd('/'));
         }
 
-        policy.WithOrigins([.. explicitOrigins, "https://*.vercel.app"])
-              .SetIsOriginAllowedToAllowWildcardSubdomains()
-              .SetIsOriginAllowed(origin =>
-              {
-                  if (string.IsNullOrWhiteSpace(origin)) return false;
+        if (builder.Environment.IsDevelopment())
+        {
+            explicitOrigins.Add("http://localhost:5173");
+        }
 
-                  if (explicitOrigins.Contains(origin)) return true;
-
-                  if (Uri.TryCreate(origin, UriKind.Absolute, out var uri))
-                  {
-                      // Permite dominios aukaria.com y cualquier subdominio
-                      if (uri.Host.Equals("aukaria.com", StringComparison.OrdinalIgnoreCase) ||
-                          uri.Host.EndsWith(".aukaria.com", StringComparison.OrdinalIgnoreCase))
-                      {
-                          return true;
-                      }
-
-                      // Permite cualquier despliegue o preview en vercel.app con HTTPS
-                      if (uri.Host.EndsWith(".vercel.app", StringComparison.OrdinalIgnoreCase) &&
-                          uri.Scheme.Equals("https", StringComparison.OrdinalIgnoreCase))
-                      {
-                          return true;
-                      }
-
-                      // Permite localhost en desarrollo
-                      if (uri.Host.Equals("localhost", StringComparison.OrdinalIgnoreCase) ||
-                          uri.Host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase))
-                      {
-                          return true;
-                      }
-                  }
-
-                  return false;
-              })
-              .AllowAnyHeader()
-              .AllowAnyMethod()
-              .AllowCredentials();
+        if (explicitOrigins.Count > 0)
+        {
+            policy.WithOrigins([.. explicitOrigins])
+                  .AllowAnyHeader()
+                  .AllowAnyMethod()
+                  .AllowCredentials();
+        }
     });
 });
 
@@ -115,42 +86,71 @@ builder.Services.AddHttpLogging(logging =>
         | Microsoft.AspNetCore.HttpLogging.HttpLoggingFields.ResponseStatusCode;
 });
 
-builder.Services.AddInfrastructure(builder.Configuration);
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.AddPolicy("OtpRateLimit", context =>
+    {
+        string ip = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        return RateLimitPartition.GetFixedWindowLimiter(ip, _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 5,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0,
+            QueueProcessingOrder = QueueProcessingOrder.OldestFirst
+        });
+    });
+});
+
+builder.Services.AddInfrastructure(builder.Configuration, builder.Environment.IsDevelopment());
 builder.Services.AddScoped<IAnalisisPredialService, AnalisisPredialService>();
 builder.Services.AddScoped<IAuthService, AuthService>();
-builder.Services.AddAukariaAuth(builder.Configuration);
+builder.Services.AddHostedService<AnalisisJobWorker>();
+builder.Services.AddAukariaAuth(builder.Configuration, builder.Environment);
 
 var app = builder.Build();
 
 app.UseForwardedHeaders();
 
-bool hayConexionBd = !string.IsNullOrWhiteSpace(
-    Aukaria.Infrastructure.DependencyInjection.ObtenerCadenaPostgresValida(app.Configuration));
+bool runMigrationsOnStartup = string.Equals(
+    Environment.GetEnvironmentVariable("RUN_MIGRATIONS_ON_STARTUP"),
+    "true",
+    StringComparison.OrdinalIgnoreCase);
+
 using (var scope = app.Services.CreateScope())
 {
-    var dbContext = scope.ServiceProvider.GetRequiredService<AukariaDbContext>();
     var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("Program");
-    if (!hayConexionBd)
+    if (!runMigrationsOnStartup)
     {
-        logger.LogError("No se encontró conexión a la base de datos (ni DATABASE_URL ni ConnectionStrings:DefaultConnection). La base de datos no se inicializó.");
+        logger.LogInformation("Migraciones automáticas en el arranque omitidas (RUN_MIGRATIONS_ON_STARTUP != true).");
     }
     else
     {
-        try
+        bool hayConexionBd = !string.IsNullOrWhiteSpace(
+            Aukaria.Infrastructure.DependencyInjection.ObtenerCadenaPostgresValida(app.Configuration, app.Environment.IsDevelopment()));
+        var dbContext = scope.ServiceProvider.GetRequiredService<AukariaDbContext>();
+        if (!hayConexionBd)
         {
-            if (dbContext.Database.CanConnect())
-            {
-                dbContext.Database.Migrate();
-                logger.LogInformation("Base de datos conectada y migraciones aplicadas correctamente.");
-            }
-            else
-            {
-                logger.LogError("La base de datos está configurada pero no se pudo conectar. Las migraciones no se aplicaron; la API continuará iniciándose.");
-            }
+            logger.LogError("No se encontró conexión a la base de datos (ni DATABASE_URL ni ConnectionStrings:DefaultConnection). La base de datos no se inicializó.");
         }
-        catch (Exception ex)
+        else
         {
-            logger.LogError(ex, "Error al conectar o migrar la base de datos en el arranque. La API continuará iniciándose.");
+            try
+            {
+                if (dbContext.Database.CanConnect())
+                {
+                    dbContext.Database.Migrate();
+                    logger.LogInformation("Base de datos conectada y migraciones aplicadas correctamente.");
+                }
+                else
+                {
+                    logger.LogError("La base de datos está configurada pero no se pudo conectar. Las migraciones no se aplicaron; la API continuará iniciándose.");
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Error al conectar o migrar la base de datos en el arranque. La API continuará iniciándose.");
+            }
         }
     }
 }
@@ -161,28 +161,36 @@ app.UseExceptionHandler(errorApp =>
     {
         context.Response.StatusCode = 500;
         context.Response.ContentType = "application/json";
-        context.Response.Headers.Append("Access-Control-Allow-Origin", "*");
 
         var exceptionHandlerPathFeature =
             context.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerPathFeature>();
         var ex = exceptionHandlerPathFeature?.Error;
 
-        string detalle = ex?.Message ?? string.Empty;
-        var inner = ex?.InnerException;
-        while (inner is not null)
+        if (app.Environment.IsDevelopment())
         {
-            detalle += " | " + inner.Message;
-            inner = inner.InnerException;
+            string detalle = ex?.Message ?? string.Empty;
+            var inner = ex?.InnerException;
+            while (inner is not null)
+            {
+                detalle += " | " + inner.Message;
+                inner = inner.InnerException;
+            }
+
+            await context.Response.WriteAsJsonAsync(new
+            {
+                error = "Error interno al procesar el análisis predial.",
+                detalle,
+                tipo = ex?.GetType().Name,
+                traceId = context.TraceIdentifier
+            });
+            return;
         }
 
-        var errorResponse = new
+        await context.Response.WriteAsJsonAsync(new
         {
-            error = "Error interno al procesar el análisis predial.",
-            detalle,
-            tipo = ex?.GetType().Name
-        };
-
-        await context.Response.WriteAsJsonAsync(errorResponse);
+            error = "Error interno al procesar la solicitud.",
+            traceId = context.TraceIdentifier
+        });
     });
 });
 
@@ -202,6 +210,8 @@ if (app.Environment.IsDevelopment())
 app.UseHttpLogging();
 
 app.UseRouting();
+
+app.UseRateLimiter();
 
 app.UseAuthentication();
 app.UseAuthorization();

@@ -38,13 +38,23 @@ public static class TradicionSectionBuilder
         var filasTradicion = new List<string[]>();
         foreach (var acto in model.TradicionActos)
         {
+            string numero = Valor(!string.IsNullOrWhiteSpace(acto.NumeroAnotacion) ? acto.NumeroAnotacion : acto.NumeroEscritura, "—");
+            string actoBase = !string.IsNullOrWhiteSpace(acto.ActoJuridico) ? acto.ActoJuridico : acto.Otorgante;
+            string actoFormateado = !string.IsNullOrWhiteSpace(acto.CodigoSnr) && !string.IsNullOrWhiteSpace(actoBase)
+                ? $"{acto.CodigoSnr} - {actoBase}"
+                : Valor(actoBase, Valor(acto.CodigoSnr));
+            string cadena = Valor(!string.IsNullOrWhiteSpace(acto.CadenaDeDominio) ? acto.CadenaDeDominio : acto.Adquirente);
+            string impacto = !string.IsNullOrWhiteSpace(acto.AnalisisImpacto)
+                ? acto.AnalisisImpacto
+                : Valor(acto.AnalisisJuridico);
+
             filasTradicion.Add(new[]
             {
-                Valor(acto.NumeroEscritura, "—"),
+                numero,
                 Valor(acto.Fecha),
-                Valor(acto.Otorgante),
-                Valor(acto.Adquirente),
-                Valor(acto.Cuantia)
+                actoFormateado,
+                cadena,
+                impacto
             });
         }
 

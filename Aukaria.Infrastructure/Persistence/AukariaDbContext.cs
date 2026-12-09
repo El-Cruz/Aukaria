@@ -15,6 +15,7 @@ public class AukariaDbContext : DbContext
     public DbSet<Empresa> Empresas => Set<Empresa>();
     public DbSet<Usuario> Usuarios => Set<Usuario>();
     public DbSet<AnalisisPredial> AnalisisPrediales => Set<AnalisisPredial>();
+    public DbSet<AnalisisJob> AnalisisJobs => Set<AnalisisJob>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

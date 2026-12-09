@@ -8,6 +8,18 @@ const spring = { type: "spring", stiffness: 400, damping: 30 }
  * análisis predial sigue corriendo en segundo plano. Al hacer clic re-maximiza
  * el overlay de procesamiento.
  */
+const ETAPAS_LABEL = {
+  EnCola: { es: "En cola…", en: "Queued…" },
+  ExtrayendoPDF: { es: "Extrayendo PDF…", en: "Extracting PDF…" },
+  extracting: { es: "Extrayendo PDF…", en: "Extracting PDF…" },
+  AnalizandoIA: { es: "Analizando con IA…", en: "Analyzing with AI…" },
+  analyzing: { es: "Analizando con IA…", en: "Analyzing with AI…" },
+  GuardandoResultados: { es: "Guardando dictamen…", en: "Saving diagnosis…" },
+  saving: { es: "Guardando dictamen…", en: "Saving diagnosis…" },
+  Completado: { es: "Completado", en: "Completed" },
+  done: { es: "Completado", en: "Completed" },
+}
+
 export default function FloatingAnalysisTracker({
   progreso = null,
   onMaximize = () => {},
@@ -15,8 +27,11 @@ export default function FloatingAnalysisTracker({
   const { langShort, t } = useLanguage()
   const en = langShort === "en"
   const reduce = useReducedMotion()
-  const pct = progreso?.Porcentaje ? Math.min(progreso.Porcentaje, 100) : null
-  const etiqueta = progreso?.Mensaje || t("proc.bgRunning")
+  const pct = progreso?.Porcentaje !== undefined && progreso?.Porcentaje !== null ? Math.min(progreso.Porcentaje, 100) : null
+  const etapaTexto = progreso?.Etapa && ETAPAS_LABEL[progreso.Etapa]
+    ? ETAPAS_LABEL[progreso.Etapa][en ? "en" : "es"]
+    : null
+  const etiqueta = (progreso?.Mensaje && progreso.Mensaje !== progreso.Etapa ? progreso.Mensaje : etapaTexto) || t("proc.bgRunning")
 
   return (
     <motion.button

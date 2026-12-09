@@ -12,9 +12,9 @@ public sealed class JwtTokenService
     private readonly string _audience;
     private readonly TimeSpan _expiracion;
 
-    public JwtTokenService(IConfiguration configuration)
+    public JwtTokenService(IConfiguration configuration, IHostEnvironment environment)
     {
-        _clave = AukariaAuthExtensions.ObtenerClaveFirma(configuration);
+        _clave = AukariaAuthExtensions.ObtenerClaveFirma(configuration, environment);
         _issuer = configuration["Authentication:Jwt:Issuer"] ?? "Aukaria.Api";
         _audience = configuration["Authentication:Jwt:Audience"] ?? "Aukaria.Web";
         double dias = double.TryParse(configuration["Authentication:Jwt:DiasExpiracion"], out double d) ? d : 7;

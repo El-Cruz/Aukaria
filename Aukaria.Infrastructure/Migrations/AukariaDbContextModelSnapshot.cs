@@ -22,6 +22,95 @@ namespace Aukaria.Infrastructure.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("Aukaria.Domain.Entities.AnalisisJob", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("AnalisisPredialId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("EmpresaId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ErrorMensaje")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Estado")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("Pending");
+
+                    b.Property<string>("EtapaActual")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasDefaultValue("EnCola");
+
+                    b.Property<string>("Idioma")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)")
+                        .HasDefaultValue("es");
+
+                    b.Property<int>("Intentos")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("MatriculaFMI")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("NombreArchivo")
+                        .IsRequired()
+                        .HasMaxLength(260)
+                        .HasColumnType("character varying(260)");
+
+                    b.Property<int>("PorcentajeProgreso")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Proposito")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("RutaArchivoTemporal")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("Sha256Archivo")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("TipoDocumento")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)")
+                        .HasDefaultValue("CTL");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UsuarioId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Estado", "UpdatedAt");
+
+                    b.HasIndex("EmpresaId", "Sha256Archivo", "Proposito", "Idioma", "Estado");
+
+                    b.ToTable("AnalisisJobs", (string)null);
+                });
+
             modelBuilder.Entity("Aukaria.Domain.Entities.AnalisisPredial", b =>
                 {
                     b.Property<Guid>("Id")
@@ -99,6 +188,8 @@ namespace Aukaria.Infrastructure.Migrations
                     b.HasIndex("MatriculaFMI", "EmpresaId");
 
                     b.HasIndex("EmpresaId", "MatriculaFMI", "FechaExpedicionCertificado");
+
+                    b.HasIndex("UsuarioId", "Reemplazado", "FechaAnalisis");
 
                     b.ToTable("AnalisisPrediales", (string)null);
                 });

@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { memo, useMemo, useState } from "react"
 import { AnimatePresence, motion } from "framer-motion"
 import AnnotationsTimeline from "./AnnotationsTimeline"
 import LegalNoticeModal from "./LegalNoticeModal"
@@ -163,7 +163,7 @@ const item = {
   show: { opacity: 1, y: 0, transition: spring },
 }
 
-export default function AnalysisDashboard({
+const AnalysisDashboard = memo(function AnalysisDashboard({
   analisis = null,
   viability = "viable",
   onDownload = () => {},
@@ -232,9 +232,15 @@ export default function AnalysisDashboard({
       ? `FMI ${fmi} · ${tipo.key === "CTL" ? "Matrícula Inmobiliaria SNR" : "Aukaria Legal"}`
       : "Documento analizado por Aukaria Legal"
 
-  const alertas = (analisis && r?.AlertasJuridicas?.length ? r.AlertasJuridicas : []).map(mapAlerta)
+  const alertas = useMemo(
+    () => (analisis && r?.AlertasJuridicas?.length ? r.AlertasJuridicas : []).map(mapAlerta),
+    [analisis, r],
+  )
   const tieneRiesgos = alertas.length > 0
-  const anotacionesProp = analisis && r?.Anotaciones?.length ? r.Anotaciones.map(mapAnotacion) : undefined
+  const anotacionesProp = useMemo(
+    () => (analisis && r?.Anotaciones?.length ? r.Anotaciones.map(mapAnotacion) : undefined),
+    [analisis, r],
+  )
 
   const titulares = (analisis && r?.Titulares?.length ? r.Titulares : []).map((t) => ({
     nombre: capitalizar(t?.Nombre || ""),
@@ -584,4 +590,6 @@ export default function AnalysisDashboard({
       <LegalNoticeModal abierto={avisoLegal} onClose={() => setAvisoLegal(false)} />
     </motion.div>
   )
-}
+})
+
+export default AnalysisDashboard

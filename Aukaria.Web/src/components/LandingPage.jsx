@@ -123,7 +123,7 @@ function FeatureIcon({ index }) {
   )
 }
 
-export default function LandingPage({ onAnalyze = () => {}, onLogin = () => {} }) {
+export default function LandingPage({ onAnalyze = () => {}, onLogin = () => {}, isProcessing = false }) {
   const { langShort, t } = useLanguage()
   const en = langShort === "en"
   const reduce = useReducedMotion()
@@ -287,10 +287,10 @@ export default function LandingPage({ onAnalyze = () => {}, onLogin = () => {} }
                 CTL
               </span>
               <p className="font-mono text-[10px] font-bold uppercase tracking-[0.25em] text-neutral-500">
-                {en ? "Try pre-analysis — no sign-up required" : "Prueba el pre-análisis — sin registro"}
+                {en ? "Sign in to run FMI pre-analysis" : "Inicia sesión para realizar el pre-análisis"}
               </p>
             </div>
-            <PdfUploadZone onAnalyze={onAnalyze} />
+            <PdfUploadZone onAnalyze={onAnalyze} isProcessing={isProcessing} requireAuth onRequireAuth={onLogin} />
           </motion.div>
 
           <Reveal delay={0.2} className="mx-auto mt-14 max-w-3xl">

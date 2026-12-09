@@ -7,6 +7,16 @@ public static class PdfTestHelper
     public static byte[] GenerarPdfMinimoCtl(string fmi = "50C-123456", string orip = "BOGOTA", string predio = "PREDIO SAN JOSE")
     {
         string contenidoTexto = $"BT\n/F1 12 Tf\n50 700 Td\n(CERTIFICADO DE TRADICION Y LIBERTAD) Tj\n0 -20 Td\n(MATRICULA INMOBILIARIA: {fmi}) Tj\n0 -20 Td\n(ORIP: {orip}) Tj\n0 -20 Td\n(NOMBRE DEL PREDIO: {predio}) Tj\nET";
+        return ConstruirPdfConContenido(contenidoTexto);
+    }
+
+    public static byte[] GenerarPdfVacioEscaneado()
+    {
+        return ConstruirPdfConContenido("BT\nET");
+    }
+
+    private static byte[] ConstruirPdfConContenido(string contenidoTexto)
+    {
         byte[] streamBytes = Encoding.ASCII.GetBytes(contenidoTexto);
         int streamLength = streamBytes.Length;
 

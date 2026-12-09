@@ -1,3 +1,4 @@
+using Aukaria.Application.DTOs.Responses;
 using Aukaria.Application.Interfaces;
 using Aukaria.Domain.Entities;
 using Aukaria.Infrastructure.Persistence;
@@ -41,13 +42,34 @@ public sealed class AnalisisPredialRepository : IAnalisisPredialRepository
             .ToListAsync(cancellationToken);
     }
 
-    public async Task<List<AnalisisPredial>> ObtenerHistorialPorUsuarioAsync(Guid usuarioId, CancellationToken cancellationToken = default)
+    public async Task<List<AnalisisHistorialItemDto>> ObtenerHistorialPorUsuarioAsync(
+        Guid usuarioId,
+        int page = 1,
+        int pageSize = 20,
+        CancellationToken cancellationToken = default)
     {
+        int paginaSegura = Math.Max(1, page);
+        int tamanoSeguro = Math.Clamp(pageSize, 1, 100);
+
         return await _context.AnalisisPrediales
             .AsNoTracking()
             .Where(a => a.UsuarioId == usuarioId && !a.Reemplazado)
             .OrderByDescending(a => a.FechaAnalisis)
-            .Take(50)
+            .Skip((paginaSegura - 1) * tamanoSeguro)
+            .Take(tamanoSeguro)
+            .Select(a => new AnalisisHistorialItemDto
+            {
+                Id = a.Id,
+                MatriculaFMI = a.MatriculaFMI,
+                ORIP = a.ORIP,
+                NombrePredio = a.NombrePredio,
+                Proposito = a.Proposito,
+                TipoDocumento = a.TipoDocumento,
+                Viabilidad = a.Viabilidad,
+                FechaAnalisis = a.FechaAnalisis,
+                FechaExpedicionCertificado = a.FechaExpedicionCertificado,
+                Idioma = a.Idioma
+            })
             .ToListAsync(cancellationToken);
     }
 
@@ -63,20 +85,29 @@ public sealed class AnalisisPredialRepository : IAnalisisPredialRepository
         Guid reemplazadoPorId,
         CancellationToken cancellationToken = default)
     {
-        if (idsAReemplazar.Count > 0)
+        if (idsAReemplazar.Count == 0)
         {
-            var previos = await _context.AnalisisPrediales
-                .Where(a => idsAReemplazar.Contains(a.Id))
-                .ToListAsync(cancellationToken);
-
-            foreach (var previo in previos)
-            {
-                previo.Reemplazado = true;
-                previo.ReemplazadoPorId = reemplazadoPorId;
-            }
+            await _context.AnalisisPrediales.AddAsync(nuevoAnalisis, cancellationToken);
+            await _context.SaveChangesAsync(cancellationToken);
+            return;
         }
 
-        await _context.AnalisisPrediales.AddAsync(nuevoAnalisis, cancellationToken);
-        await _context.SaveChangesAsync(cancellationToken);
+        var strategy = _context.Database.CreateExecutionStrategy();
+        await strategy.ExecuteAsync(async () =>
+        {
+            await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+
+            await _context.AnalisisPrediales
+                .Where(a => idsAReemplazar.Contains(a.Id))
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(a => a.Reemplazado, true)
+                    .SetProperty(a => a.ReemplazadoPorId, reemplazadoPorId),
+                    cancellationToken);
+
+            await _context.AnalisisPrediales.AddAsync(nuevoAnalisis, cancellationToken);
+            await _context.SaveChangesAsync(cancellationToken);
+
+            await transaction.CommitAsync(cancellationToken);
+        });
     }
 }

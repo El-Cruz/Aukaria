@@ -136,6 +136,6 @@ public sealed class AuthService : IAuthService
 
     private static string GenerarCodigoOtp()
     {
-        return Random.Shared.Next(100000, 999999).ToString();
+        return System.Security.Cryptography.RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
     }
 }

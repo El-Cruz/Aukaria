@@ -8,6 +8,72 @@ const fade = { duration: 0.2 }
 const STEP_MS = 1100
 const TOTAL_MS = 3900
 
+const ETAPA_META = {
+  EnCola: {
+    done: 0,
+    es: "En cola de procesamiento…",
+    en: "Queued for processing…",
+  },
+  ExtrayendoPDF: {
+    done: 0,
+    es: "Extrayendo texto del documento…",
+    en: "Extracting text from document…",
+  },
+  extracting: {
+    done: 0,
+    es: "Extrayendo texto del documento…",
+    en: "Extracting text from document…",
+  },
+  AnalizandoIA: {
+    done: 1,
+    es: "Analizando folios y gravámenes con IA…",
+    en: "Analyzing folios and liens with AI…",
+  },
+  analyzing: {
+    done: 1,
+    es: "Analizando folios y gravámenes con IA…",
+    en: "Analyzing folios and liens with AI…",
+  },
+  GuardandoResultados: {
+    done: 2,
+    es: "Consolidando y guardando dictamen…",
+    en: "Consolidating and saving diagnosis…",
+  },
+  saving: {
+    done: 2,
+    es: "Consolidando y guardando dictamen…",
+    en: "Consolidating and saving diagnosis…",
+  },
+  Completado: {
+    done: 4,
+    es: "Dictamen jurídico generado correctamente",
+    en: "Legal diagnosis generated successfully",
+  },
+  done: {
+    done: 4,
+    es: "Dictamen jurídico generado correctamente",
+    en: "Legal diagnosis generated successfully",
+  },
+}
+
+function resolverEtapa(progreso) {
+  const etapa = progreso?.Etapa
+  const meta = etapa ? ETAPA_META[etapa] : null
+  if (meta) {
+    const mensajeBruto = progreso?.Mensaje
+    const usarMensaje = mensajeBruto && mensajeBruto !== etapa
+    return {
+      done: meta.done,
+      msg: usarMensaje ? mensajeBruto : meta.es,
+    }
+  }
+  const pct = progreso?.Porcentaje ?? 0
+  if (pct >= 100) return { done: 4, msg: DONE_MSG }
+  if (pct >= 90) return { done: 2, msg: STEPS[2].msg }
+  if (pct >= 25) return { done: 1, msg: STEPS[1].msg }
+  return { done: 0, msg: STEPS[0].msg }
+}
+
 const STEPS = [
   {
     label: "Lectura e indexación de folios y documentos registrales",
@@ -152,23 +218,21 @@ export default function ProcessingOverlay({ onComplete, autoCompletar = true, pr
   const esReal = progreso !== null
   const pct = esReal ? (progreso?.Porcentaje ?? 0) : 0
 
-  const propsEtapa = esReal
-    ? { done: 1 + (progreso?.Etapa === "extracting" ? 0 : progreso?.Etapa === "analyzing" ? 1 : progreso?.Etapa === "saving" ? 2 : 3) }
-    : {}
+  const etapaResuelta = esReal ? resolverEtapa(progreso) : null
 
   const activeMsg = autoCompletar
     ? done < STEPS.length
       ? STEPS[done].msg
       : DONE_MSG
     : esReal
-      ? progreso?.Mensaje || STEPS[1 + (msgTick % 3)].msg
+      ? etapaResuelta.msg || STEPS[1 + (msgTick % 3)].msg
       : STEPS[1 + (msgTick % 3)].msg
   const stageIndex = autoCompletar
     ? Math.min(done, STEPS.length) - 1
     : esReal
-      ? 1 + (msgTick % 3)
+      ? Math.min(etapaResuelta.done, STEPS.length - 1)
       : 1 + (msgTick % 3)
-  const doneCount = esReal ? propsEtapa.done : done
+  const doneCount = esReal ? etapaResuelta.done : done
 
   return (
     <motion.div

@@ -15,7 +15,7 @@ public static class GravamenesSectionBuilder
 
         foreach (var anotacion in model.Anotaciones)
         {
-            var esGravamen = EsGravamen(anotacion.Tipo);
+            bool esGravamen = anotacion.EsGravamen || anotacion.EsMedidaCautelar || EsGravamen(anotacion.Tipo);
             if (esGravamen)
             {
                 filas.Add(new[]

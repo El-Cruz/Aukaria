@@ -1,43 +1,57 @@
 ﻿using Aukaria.Application.Interfaces;
-using Aukaria.Application.Options;
+using Aukaria.Application.Services;
 using Aukaria.Infrastructure.Persistence;
 using Aukaria.Infrastructure.Repositories;
 using Aukaria.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace Aukaria.Infrastructure;
 
 public static class DependencyInjection
 {
-    public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
+    public static IServiceCollection AddInfrastructure(
+        this IServiceCollection services,
+        IConfiguration configuration,
+        bool isDevelopment = false)
     {
-        string connectionString = ObtenerCadenaPostgresValida(configuration);
+        string connectionString = ObtenerCadenaPostgresValida(configuration, isDevelopment);
 
         services.AddDbContext<AukariaDbContext>(options =>
-            options.UseNpgsql(string.IsNullOrWhiteSpace(connectionString)
-                ? "Host=localhost;Port=5432;Database=aukaria_dev;Username=postgres;Password=postgres"
-                : connectionString));
-
-        services.Configure<EmailOptions>(configuration.GetSection(EmailOptions.SectionName));
+            options.UseNpgsql(
+                string.IsNullOrWhiteSpace(connectionString)
+                    ? "Host=localhost;Port=5432;Database=aukaria_dev;Username=postgres;Password=postgres"
+                    : connectionString,
+                npgsql => npgsql.EnableRetryOnFailure(
+                    maxRetryCount: 3,
+                    maxRetryDelay: TimeSpan.FromSeconds(5),
+                    errorCodesToAdd: null)));
 
         services.AddScoped<IPdfExtractorService, PdfExtractorService>();
         services.AddScoped<IDocumentClassifierService, DocumentClassifierService>();
+        services.AddSingleton<IAnalisisTelemetry, AnalisisTelemetry>();
         services.AddHttpClient<IClaudeApiService, ClaudeApiService>(client =>
         {
             client.Timeout = TimeSpan.FromMinutes(5);
         });
         services.AddScoped<IDiagnosticoWordGeneratorService, DiagnosticoWordGeneratorService>();
         services.AddScoped<IAnalisisPredialRepository, AnalisisPredialRepository>();
+        services.AddScoped<IAnalisisJobRepository, AnalisisJobRepository>();
+        services.AddSingleton<IAnalisisJobQueue, AnalisisJobQueue>();
+        services.AddScoped<IAnalisisJobService, AnalisisJobService>();
         services.AddScoped<IUsuarioRepository, UsuarioRepository>();
         services.AddSingleton<IOtpStore, InMemoryOtpStore>();
-        services.AddScoped<IEmailService, EmailService>();
+        services.AddHttpClient<IEmailService, EmailService>(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
+        });
 
         return services;
     }
 
-    public static string ObtenerCadenaPostgresValida(IConfiguration configuration)
+    public static string ObtenerCadenaPostgresValida(IConfiguration configuration, bool isDevelopment = false)
     {
         var rawUrl = Environment.GetEnvironmentVariable("DATABASE_URL")
                      ?? Environment.GetEnvironmentVariable("DATABASE_PRIVATE_URL")
@@ -56,6 +70,7 @@ public static class DependencyInjection
             return string.Empty;
         }
 
+        NpgsqlConnectionStringBuilder csb;
         if (rawUrl.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase) ||
             rawUrl.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase))
         {
@@ -63,13 +78,17 @@ public static class DependencyInjection
             {
                 var uri = new Uri(rawUrl);
                 var userInfo = uri.UserInfo.Split(':');
-                var user = userInfo.Length > 0 ? Uri.UnescapeDataString(userInfo[0]) : "";
-                var pass = userInfo.Length > 1 ? Uri.UnescapeDataString(userInfo[1]) : "";
-                var host = uri.Host;
-                var port = uri.Port > 0 ? uri.Port : 5432;
-                var db = uri.AbsolutePath.TrimStart('/');
+                var user = userInfo.Length > 0 ? Uri.UnescapeDataString(userInfo[0]) : string.Empty;
+                var pass = userInfo.Length > 1 ? Uri.UnescapeDataString(userInfo[1]) : string.Empty;
 
-                return $"Host={host};Port={port};Database={db};Username={user};Password={pass};SSL Mode=Prefer;Trust Server Certificate=true;Include Error Detail=true;";
+                csb = new NpgsqlConnectionStringBuilder
+                {
+                    Host = uri.Host,
+                    Port = uri.Port > 0 ? uri.Port : 5432,
+                    Database = uri.AbsolutePath.TrimStart('/'),
+                    Username = user,
+                    Password = pass
+                };
             }
             catch (Exception ex)
             {
@@ -77,7 +96,33 @@ public static class DependencyInjection
                 return string.Empty;
             }
         }
+        else
+        {
+            try
+            {
+                csb = new NpgsqlConnectionStringBuilder(rawUrl);
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"[DB ERROR] Error al parsear cadena ADO.NET de PostgreSQL: {ex.Message}");
+                return string.Empty;
+            }
+        }
 
-        return rawUrl;
+        bool localHost = EsHostLocal(csb.Host);
+        csb.SslMode = isDevelopment && localHost ? SslMode.Prefer : SslMode.Require;
+        csb.IncludeErrorDetail = isDevelopment;
+        csb.MaxPoolSize = 20;
+        csb.ConnectionIdleLifetime = 60;
+
+        return csb.ConnectionString;
+    }
+
+    private static bool EsHostLocal(string? host)
+    {
+        if (string.IsNullOrWhiteSpace(host)) return false;
+        return host.Equals("localhost", StringComparison.OrdinalIgnoreCase)
+            || host.Equals("127.0.0.1", StringComparison.OrdinalIgnoreCase)
+            || host.Equals("::1", StringComparison.OrdinalIgnoreCase);
     }
 }

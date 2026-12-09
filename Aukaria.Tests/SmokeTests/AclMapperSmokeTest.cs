@@ -32,20 +32,31 @@ public class AclMapperSmokeTest
                     NumeroAnotacion = "001",
                     Fecha = "2018-05-12",
                     Especificacion = "COMPRAVENTA",
-                    NaturalezaJuridica = "Dominio Pleno"
+                    CodigoSnr = "0125",
+                    NaturalezaJuridica = "Dominio Pleno",
+                    HechoRegistral = "Escritura 1234 de 2018-04-30 Notaría 2 Medellín",
+                    AnalisisJuridico = "Adquisición válida del dominio.",
+                    EsGravamen = false,
+                    EsMedidaCautelar = false
                 },
                 new()
                 {
                     NumeroAnotacion = "002",
                     Fecha = "2021-11-04",
                     Especificacion = "SERVIDUMBRE",
-                    NaturalezaJuridica = "Servidumbre Pasiva"
+                    CodigoSnr = "0305",
+                    NaturalezaJuridica = "Servidumbre Pasiva",
+                    HechoRegistral = "Escritura 567 de 2021-10-20",
+                    AnalisisJuridico = "Limitación vigente.",
+                    EsGravamen = true,
+                    EsMedidaCautelar = false
                 }
             },
             AlertasJuridicas = new List<AlertaJuridicaDto>
             {
                 new()
                 {
+                    Titulo = "Servidumbre Activa (Anotación 002)",
                     NivelRiesgo = "Medio",
                     Descripcion = "Existe servidumbre no cancelada en anotación 002.",
                     Recomendacion = "Revisar escrituración y trazado de servidumbre."
@@ -93,12 +104,14 @@ public class AclMapperSmokeTest
             {
                 new()
                 {
+                    Anio = "2018",
                     NumeroAnotacion = "001",
                     Fecha = "2018-05-12",
                     CodigoSnr = "0125",
                     ActoJuridico = "Compraventa",
                     CadenaDeDominio = "De PEDRO PEREZ a JUAN RESTREPO",
-                    AnalisisJuridico = "Título y modo legalmente consolidados."
+                    AnalisisJuridico = "Título y modo legalmente consolidados.",
+                    AnalisisImpacto = "Consolida dominio pleno sin gravámenes."
                 }
             },
             CertificacionTracto = "Tracto sucesivo ininterrumpido en los últimos 20 años.",
@@ -116,11 +129,25 @@ public class AclMapperSmokeTest
         Assert.Equal("JUAN CARLOS RESTREPO", model.PropietarioActual);
         Assert.Equal(EstadoViabilidad.RequiereRevision, model.Viabilidad);
         Assert.Equal(2, model.Anotaciones.Count);
+        Assert.Equal("0125", model.Anotaciones[0].CodigoSnr);
+        Assert.Equal("Escritura 1234 de 2018-04-30 Notaría 2 Medellín", model.Anotaciones[0].HechoRegistral);
+        Assert.Equal("Adquisición válida del dominio.", model.Anotaciones[0].AnalisisJuridico);
+        Assert.True(model.Anotaciones[1].EsGravamen);
+        Assert.False(model.Anotaciones[1].EsMedidaCautelar);
         Assert.Single(model.AlertasJuridicas);
+        Assert.Equal("Servidumbre Activa (Anotación 002)", model.AlertasJuridicas[0].Titulo);
         Assert.Equal("Medio", model.AlertasJuridicas[0].NivelRiesgo);
         Assert.Single(model.Titulares);
         Assert.Equal("100%", model.Titulares[0].Porcentaje);
         Assert.Single(model.TradicionActos);
+        Assert.Equal("001", model.TradicionActos[0].NumeroAnotacion);
+        Assert.Equal("0125", model.TradicionActos[0].CodigoSnr);
+        Assert.Equal("Compraventa", model.TradicionActos[0].ActoJuridico);
+        Assert.Equal("De PEDRO PEREZ a JUAN RESTREPO", model.TradicionActos[0].CadenaDeDominio);
+        Assert.Equal("Título y modo legalmente consolidados.", model.TradicionActos[0].AnalisisJuridico);
+        Assert.Equal("Consolida dominio pleno sin gravámenes.", model.TradicionActos[0].AnalisisImpacto);
+        Assert.Equal(string.Empty, model.TradicionActos[0].Notaria);
+        Assert.Equal(string.Empty, model.TradicionActos[0].Cuantia);
         Assert.Equal(2, model.Observaciones.Count);
 
         // Act 2: Roundtrip a DTO
@@ -128,6 +155,11 @@ public class AclMapperSmokeTest
         Assert.NotNull(roundtripDto);
         Assert.Equal("50C-998877", roundtripDto.MatriculaFMI);
         Assert.Equal(EstadoViabilidad.RequiereRevision.ToString(), roundtripDto.Viabilidad);
+        Assert.Equal("0125", roundtripDto.Anotaciones[0].CodigoSnr);
+        Assert.True(roundtripDto.Anotaciones[1].EsGravamen);
+        Assert.Equal("Servidumbre Activa (Anotación 002)", roundtripDto.AlertasJuridicas[0].Titulo);
+        Assert.Equal("0125", roundtripDto.TradicionActos[0].CodigoSnr);
+        Assert.Equal("Consolida dominio pleno sin gravámenes.", roundtripDto.TradicionActos[0].AnalisisImpacto);
     }
 
     [Theory]

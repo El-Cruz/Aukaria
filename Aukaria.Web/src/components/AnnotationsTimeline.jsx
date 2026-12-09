@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { memo, useMemo, useState } from "react"
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
 
 const pillSpring = { type: "spring", stiffness: 400, damping: 38 }
@@ -10,99 +10,6 @@ const FILTERS = [
   { id: "gravamenes", label: "Solo Gravámenes / Hipotecas" },
   { id: "cautelares", label: "Medidas Cautelares / Embargos" },
   { id: "falsa", label: "Falsa Tradición" },
-]
-
-const ANNOTATIONS = [
-  {
-    nro: 1,
-    fecha: "1998-03-14",
-    naturaleza: "0125 - COMPRAVENTA",
-    EsGravamen: false,
-    EsMedidaCautelar: false,
-    EsFalsaTradicion: false,
-    activa: false,
-    documento: "Escritura Pública N° 0418 · Notaría 3.ª de Armenia",
-    de: "Sucesión Iliquida de Arturo Mejía Londoño",
-    a: "María del Rosario Giraldo Vásquez",
-    cuantia: "$12.000.000 COP",
-    descripcion:
-      "Tradición inicial del dominio. Folio abierto con la adquisición plena de la propiedad sobre el inmueble.",
-  },
-  {
-    nro: 2,
-    fecha: "2005-07-22",
-    naturaleza: "0301 - HIPOTECA ABIERTA",
-    EsGravamen: true,
-    EsMedidaCautelar: false,
-    EsFalsaTradicion: false,
-    activa: false,
-    documento: "Escritura Pública N° 1540 · Notaría 4.ª de Armenia",
-    de: "María del Rosario Giraldo Vásquez",
-    a: "Banco Andino S.A.",
-    cuantia: "$180.000.000 COP",
-    descripcion:
-      "Constitución de hipoteca abierta de primer grado sobre el inmueble. Fue cancelada por paz y salvo (ver anotación 04).",
-  },
-  {
-    nro: 3,
-    fecha: "2010-02-09",
-    naturaleza: "0404 - EMBARGO PREVENTIVO",
-    EsGravamen: false,
-    EsMedidaCautelar: true,
-    EsFalsaTradicion: false,
-    activa: true,
-    documento: "Oficio N° 0231 · Juzgado 3.° Civil Municipal de Armenia",
-    de: "Juzgado 3.° Civil Municipal de Armenia",
-    a: "Afectación sobre el folio 196-2053",
-    cuantia: "$90.000.000 COP",
-    descripcion:
-      "Embargo preventivo decretado con fines de remate. La medida se mantiene vigente y restringe la libre disposición del inmueble.",
-  },
-  {
-    nro: 4,
-    fecha: "2012-11-30",
-    naturaleza: "0307 - CANCELACIÓN DE HIPOTECA",
-    EsGravamen: false,
-    EsMedidaCautelar: false,
-    EsFalsaTradicion: false,
-    activa: false,
-    documento: "Oficio N° 0876 · Banco Andino S.A.",
-    de: "Banco Andino S.A.",
-    a: "María del Rosario Giraldo Vásquez",
-    cuantia: "Cancelación total",
-    descripcion:
-      "Cancela la hipoteca abierta constituida en la anotación 02 al quedar la obligación íntegramente satisfecha.",
-  },
-  {
-    nro: 5,
-    fecha: "2019-05-18",
-    naturaleza: "0125 - COMPRAVENTA",
-    EsGravamen: false,
-    EsMedidaCautelar: false,
-    EsFalsaTradicion: true,
-    activa: false,
-    documento: "Escritura Pública N° 0722 · Notaría 1.ª de Calarcá",
-    de: "Sucesión Iliquida de Arturo Mejía Londoño (titular no inscrito)",
-    a: "Fernando Giraldo Botero",
-    cuantia: "$250.000.000 COP",
-    descripcion:
-      "Venta celebrada por un enajenante que no figura inscrito en el folio al momento del otorgamiento. Genera riesgo de falsa tradición (art. 1871 C.C. y Ley 1579 de 2012) y exige saneamiento previo.",
-  },
-  {
-    nro: 6,
-    fecha: "2023-01-15",
-    naturaleza: "0302 - HIPOTECA ABIERTA (LÍNEA DE CRÉDITO)",
-    EsGravamen: true,
-    EsMedidaCautelar: false,
-    EsFalsaTradicion: false,
-    activa: true,
-    documento: "Escritura Pública N° 0310 · Notaría 2.ª de Armenia",
-    de: "María del Rosario Giraldo Vásquez",
-    a: "QuindíoBank S.A.",
-    cuantia: "$60.000.000 COP",
-    descripcion:
-      "Hipoteca abierta de primer grado en garantía de una línea de crédito. Gravamen vigente que pesa sobre el folio a la fecha del certificado.",
-  },
 ]
 
 function dotClass(a) {
@@ -236,16 +143,20 @@ function AnnotationCard({ a }) {
   )
 }
 
-export default function AnnotationsTimeline({ annotations = ANNOTATIONS }) {
+const AnnotationsTimeline = memo(function AnnotationsTimeline({ annotations = [] }) {
   const reduce = useReducedMotion()
   const [active, setActive] = useState("todas")
 
-  const visible = annotations.filter((a) => {
-    if (active === "gravamenes") return a.EsGravamen
-    if (active === "cautelares") return a.EsMedidaCautelar
-    if (active === "falsa") return a.EsFalsaTradicion
-    return true
-  })
+  const visible = useMemo(
+    () =>
+      annotations.filter((a) => {
+        if (active === "gravamenes") return a.EsGravamen
+        if (active === "cautelares") return a.EsMedidaCautelar
+        if (active === "falsa") return a.EsFalsaTradicion
+        return true
+      }),
+    [annotations, active],
+  )
 
   return (
     <div className="flex flex-col gap-5">
@@ -313,4 +224,6 @@ export default function AnnotationsTimeline({ annotations = ANNOTATIONS }) {
       </div>
     </div>
   )
-}
+})
+
+export default AnnotationsTimeline

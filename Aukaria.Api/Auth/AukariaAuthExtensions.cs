@@ -15,12 +15,19 @@ public static class AukariaAuthExtensions
     public const string OAuthCookieScheme = CookieAuthenticationDefaults.AuthenticationScheme;
     public const string ClaimEmpresaId = "EmpresaId";
 
-    public static IServiceCollection AddAukariaAuth(this IServiceCollection services, IConfiguration configuration)
+    public static IServiceCollection AddAukariaAuth(
+        this IServiceCollection services,
+        IConfiguration configuration,
+        IHostEnvironment environment)
     {
         services.AddSingleton<JwtTokenService>();
 
         var googleClientId = configuration["Authentication:Google:ClientId"] ?? string.Empty;
         var googleClientSecret = configuration["Authentication:Google:ClientSecret"] ?? string.Empty;
+        if (!environment.IsDevelopment())
+        {
+            _ = ObtenerClaveFirma(configuration, environment);
+        }
 
         Action<JwtBearerOptions> configurarJwt = jwt =>
         {
@@ -33,7 +40,7 @@ public static class AukariaAuthExtensions
                 ValidateAudience = true,
                 ValidAudience = configuration["Authentication:Jwt:Audience"] ?? "Aukaria.Web",
                 ValidateIssuerSigningKey = true,
-                IssuerSigningKey = ObtenerClaveFirma(configuration),
+                IssuerSigningKey = ObtenerClaveFirma(configuration, environment),
                 ValidateLifetime = true,
                 ClockSkew = TimeSpan.FromSeconds(30)
             };
@@ -147,14 +154,29 @@ public static class AukariaAuthExtensions
         return Guid.TryParse(valor, out Guid id) ? id : Guid.Parse("11111111-1111-1111-1111-111111111111");
     }
 
-    public static Microsoft.IdentityModel.Tokens.SymmetricSecurityKey ObtenerClaveFirma(IConfiguration configuration)
+    public static Microsoft.IdentityModel.Tokens.SymmetricSecurityKey ObtenerClaveFirma(
+        IConfiguration configuration,
+        IHostEnvironment environment)
     {
-        string secret = configuration["Authentication:Jwt:Secret"]
-                        ?? "DevOnlySecret_NoUsarEnProduccion_1234567890";
+        string? secret = configuration["Authentication:Jwt:Secret"];
+
+        if (!environment.IsDevelopment())
+        {
+            if (string.IsNullOrWhiteSpace(secret) || secret.Length < 32)
+            {
+                throw new InvalidOperationException(
+                    "Authentication:Jwt:Secret debe configurarse con al menos 32 caracteres en entornos que no sean Development.");
+            }
+        }
+        else if (string.IsNullOrWhiteSpace(secret))
+        {
+            secret = "DevOnlySecret_NoUsarEnProduccion_1234567890";
+        }
+
         byte[] bytes = System.Text.Encoding.UTF8.GetBytes(secret);
         if (bytes.Length < 32)
         {
-            bytes = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(secret));
+            bytes = System.Security.Cryptography.SHA256.HashData(bytes);
         }
         return new Microsoft.IdentityModel.Tokens.SymmetricSecurityKey(bytes);
     }

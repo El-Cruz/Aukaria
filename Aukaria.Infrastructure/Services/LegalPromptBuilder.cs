@@ -6,10 +6,36 @@ public static class LegalPromptBuilder
 {
     public static string ConstruirSystemPrompt(PropositoAnalisis proposito, TipoDocumentoJuridico tipoDoc, string idioma = "es")
     {
+        return string.Concat(
+            ConstruirSystemPromptBase(),
+            "\n\n",
+            ConstruirSystemPromptDinamico(proposito, tipoDoc, idioma));
+    }
+
+    public static string ConstruirSystemPromptBase()
+    {
+        return PlantillaSystemBase;
+    }
+
+    public static string ConstruirSystemPromptDinamico(
+        PropositoAnalisis proposito,
+        TipoDocumentoJuridico tipoDoc,
+        string idioma = "es")
+    {
+        string rolBase = proposito switch
+        {
+            PropositoAnalisis.ServidumbreLey1274 =>
+                "Actúa como un abogado colombiano especialista en Derecho Inmobiliario, Derecho Registral y Gestión Predial de Hidrocarburos e Infraestructura. Tu objetivo es realizar un estudio de títulos exhaustivo y estructurar los datos para el Informe Jurídico Predial bajo la Ley 1274 de 2009.",
+            PropositoAnalisis.EstudioTitulosBancario =>
+                "Actúa como un abogado colombiano especialista en Derecho Inmobiliario, Derecho Registral y Garantías Hipotecarias Bancarias. Tu objetivo es realizar un estudio de títulos exhaustivo y estructurar los datos para el Informe Jurídico Predial conforme a la Ley 1579 de 2012 y exigencias financieras.",
+            _ =>
+                "Actúa como un abogado colombiano especialista en Derecho Inmobiliario, Derecho Registral y Contratación Privada. Tu objetivo es realizar un estudio de títulos exhaustivo y estructurar los datos para el Informe Jurídico Predial conforme a la Ley 1579 de 2012."
+        };
+
         string enfoque = proposito switch
         {
             PropositoAnalisis.CompraVenta =>
-                "Detecta embargos, falsas tradiciones y afectaciones a vivienda familiar, y evalúa la seguridad del título para la compraventa.",
+                "Detecta embargos, falsas tradiciones, hipotecas y afectaciones a vivienda familiar, y evalúa la seguridad del título para la compraventa.",
             PropositoAnalisis.ServidumbreLey1274 =>
                 "Verifica el cumplimiento de la Ley 1274 de 2009, valida estrictamente los propietarios actuales, los linderos y la viabilidad de ocupación para proyectos de infraestructura o energía.",
             PropositoAnalisis.EstudioTitulosBancario =>
@@ -43,18 +69,60 @@ public static class LegalPromptBuilder
                 "- Pobla MatriculaFMI, ORIP, departamento/municipio, área, propietario actual y estado del folio desde el certificado."
         };
 
-        string prompt = PlantillaSystem
-            .Replace("{ENFOQUE}", enfoque, StringComparison.Ordinal)
-            .Replace("{TIPO_DOCUMENTO}", instruccionesTipo, StringComparison.Ordinal);
+        string capitulos6Y7 = proposito switch
+        {
+            PropositoAnalisis.ServidumbreLey1274 =>
+                """
+                6. RIESGOS JURÍDICOS (MARCO LEY 1274 DE 2009):
+                   - Cada riesgo en 3-4 oraciones de la forma: [Riesgo: Bajo / Medio / Alto] - [Tipo de Riesgo (Anotación N°)]: 1. Hallazgo -> 2. Efecto legal -> 3. Impacto en la servidumbre transitoria -> 4. Instrucción de gestión.
+                   - Evaluar: Hipotecas, Embargos, Medidas penales/SAE, Falsa tradición, Sucesiones, Limitaciones, Condición resolutoria, Naturaleza fiscal, Actuaciones ANT y Determinantes Ambientales/UAF.
+                   - Regla de Cero Riesgos: Si no hay hallazgos negativos, deja el arreglo AlertasJuridicas vacío ([]) y no generes alertas; el informe jurídico redactará automáticamente la certificación de cero riesgos con el texto estandarizado.
+
+                7. DIAGNÓSTICO JURÍDICO EJECUTIVO (EN UN SOLO PÁRRAFO PROFESIONAL):
+                   - Dictamen final de viabilidad: Viable / Viable Condicionado / No Viable, sin repetir cédulas ni nombres del capítulo 4.
+                   - Mantén el estándar de conclusión: "Por lo tanto, se concluye que el predio cuenta con plena VIABILIDAD JURÍDICA / VIABILIDAD JURÍDICA CONDICIONADA a [requisito] / NO ES VIABLE JURÍDICAMENTE ... para adelantar los trámites de gestión predial y negociación de la servidumbre transitoria para la exploración sísmica conforme a la Ley 1274 de 2009."
+                """,
+            PropositoAnalisis.EstudioTitulosBancario =>
+                """
+                6. RIESGOS JURÍDICOS (ESTUDIO DE TÍTULOS BANCARIO):
+                   - Cada riesgo en 3-4 oraciones de la forma: [Riesgo: Bajo / Medio / Alto] - [Tipo de Riesgo (Anotación N°)]: 1. Hallazgo -> 2. Efecto legal -> 3. Impacto en la garantía hipotecaria o financiación -> 4. Instrucción de saneamiento.
+                   - Evaluar: Hipotecas previas o abiertas sin cancelar, Embargos, Medidas penales/SAE, Falsa tradición, Sucesiones ilíquidas, Limitaciones al dominio, Afectación a vivienda familiar, Patrimonio de familia inembargable, Condición resolutoria y Ruptura del tracto sucesivo (20 años).
+                   - Regla de Cero Riesgos: Si no hay hallazgos negativos, deja el arreglo AlertasJuridicas vacío ([]) y no generes alertas; el informe jurídico redactará automáticamente la certificación de cero riesgos.
+
+                7. DIAGNÓSTICO JURÍDICO EJECUTIVO (EN UN SOLO PÁRRAFO PROFESIONAL):
+                   - Dictamen final de viabilidad: Viable / Viable Condicionado / No Viable, sin repetir cédulas ni nombres del capítulo 4.
+                   - Mantén el estándar de conclusión: "Por lo tanto, se concluye que el predio cuenta con plena VIABILIDAD JURÍDICA / VIABILIDAD JURÍDICA CONDICIONADA a [requisito] / NO ES VIABLE JURÍDICAMENTE ... para la constitución de garantía hipotecaria y operación de crédito ante entidad financiera conforme a la Ley 1579 de 2012."
+                """,
+            _ =>
+                """
+                6. RIESGOS JURÍDICOS (COMPRAVENTA Y TRADICIÓN INMOBILIARIA):
+                   - Cada riesgo en 3-4 oraciones de la forma: [Riesgo: Bajo / Medio / Alto] - [Tipo de Riesgo (Anotación N°)]: 1. Hallazgo -> 2. Efecto legal -> 3. Impacto en la transferencia del dominio o compraventa -> 4. Instrucción de saneamiento.
+                   - Evaluar: Hipotecas, Embargos, Medidas penales/SAE, Falsa tradición, Sucesiones, Limitaciones al dominio, Afectación a vivienda familiar, Patrimonio de familia inembargable, Condición resolutoria y Naturaleza fiscal/baldíos.
+                   - Regla de Cero Riesgos: Si no hay hallazgos negativos, deja el arreglo AlertasJuridicas vacío ([]) y no generes alertas; el informe jurídico redactará automáticamente la certificación de cero riesgos.
+
+                7. DIAGNÓSTICO JURÍDICO EJECUTIVO (EN UN SOLO PÁRRAFO PROFESIONAL):
+                   - Dictamen final de viabilidad: Viable / Viable Condicionado / No Viable, sin repetir cédulas ni nombres del capítulo 4.
+                   - Mantén el estándar de conclusión: "Por lo tanto, se concluye que el predio cuenta con plena VIABILIDAD JURÍDICA / VIABILIDAD JURÍDICA CONDICIONADA a [requisito] / NO ES VIABLE JURÍDICAMENTE ... para adelantar la negociación y compraventa del inmueble conforme a la Ley 1579 de 2012."
+                """
+        };
+
+        string dinamico = string.Concat(
+            rolBase,
+            "\n\n",
+            enfoque,
+            "\n\n",
+            instruccionesTipo,
+            "\n\n",
+            capitulos6Y7);
 
         if (!string.IsNullOrWhiteSpace(idioma) && idioma.Trim().StartsWith("en", StringComparison.OrdinalIgnoreCase))
         {
-            prompt += "\n\nLANGUAGE REQUIREMENT (MANDATORY):\n" +
-                      "- Write ALL descriptive text values in the JSON output (ResumenEjecutivo, DiagnosticoEjecutivo, ConclusionPredial, OrigenCabidaActual, DesenglobesVentasParciales, LinderosDescripcion, SoporteDocumentalLinderos, RegimenPropiedadAnalisis, CertificacionTracto, Observaciones, ObservacionAmbiental, ExclusionResponsabilidad, DocumentosAnalizados, Anotaciones[].AnalisisJuridico, Anotaciones[].HechoRegistral, AlertasJuridicas[].Descripcion, AlertasJuridicas[].Recomendacion, AlertasJuridicas[].NivelRiesgo, TradicionActos[].AnalisisJuridico) in clear, professional legal ENGLISH.\n" +
-                      "- Keep JSON property names, SNR codes, FMI numbers, proper names, dates, and Viabilidad enum values ('Viable', 'RequiereRevision', 'AlertaCritica') unchanged.";
+            dinamico += "\n\nLANGUAGE REQUIREMENT (MANDATORY):\n" +
+                        "- Write ALL descriptive text values in the JSON output (ResumenEjecutivo, DiagnosticoEjecutivo, ConclusionPredial, OrigenCabidaActual, DesenglobesVentasParciales, LinderosDescripcion, SoporteDocumentalLinderos, RegimenPropiedadAnalisis, CertificacionTracto, Observaciones, DocumentosAnalizados, Anotaciones[].AnalisisJuridico, Anotaciones[].HechoRegistral, AlertasJuridicas[].Titulo, AlertasJuridicas[].Descripcion, AlertasJuridicas[].Recomendacion, AlertasJuridicas[].NivelRiesgo, TradicionActos[].AnalisisJuridico, TradicionActos[].AnalisisImpacto) in clear, professional legal ENGLISH.\n" +
+                        "- Keep JSON property names, SNR codes, FMI numbers, proper names, dates, and Viabilidad enum values ('Viable', 'RequiereRevision', 'AlertaCritica') unchanged.";
         }
 
-        return prompt;
+        return dinamico;
     }
 
     public static string ConstruirUserPrompt(string textoDocumento)
@@ -63,57 +131,102 @@ public static class LegalPromptBuilder
             .Replace("{DOCUMENTO}", textoDocumento, StringComparison.Ordinal);
     }
 
-    private const string Rol = """
-                               Actúa como un abogado colombiano especialista en Derecho Inmobiliario, Derecho Registral y Gestión Predial de Hidrocarburos e Infraestructura. Tu objetivo es realizar un estudio de títulos exhaustivo y estructurar los datos para el Informe Jurídico Predial bajo la Ley 1274 de 2009.
+    public static string ConstruirSystemPromptMapBase()
+    {
+        return PlantillaSystemMap;
+    }
 
-                               {ENFOQUE}
+    public static string ConstruirUserPromptMap(string loteTexto, int numeroLote, int totalLotes)
+    {
+        return $"LOTE {numeroLote} DE {totalLotes} DEL DOCUMENTO PREDIAL:\n---\n{loteTexto}\n---\n\nExtrae únicamente las anotaciones, actos de tradición y titulares presentes en este lote en formato JSON puro.";
+    }
 
-                               {TIPO_DOCUMENTO}
-                               """;
+    public static string ConstruirUserPromptReduce(string cabeceraFolio, string lotesConsolidadosJson, int totalPaginas)
+    {
+        return $"DOCUMENTO EXTENSO ({totalPaginas} PÁGINAS) — CONSOLIDACIÓN FINAL:\n\n" +
+               $"CABECERA Y METADATOS DEL FOLIO:\n---\n{cabeceraFolio}\n---\n\n" +
+               $"EXTRACCIÓN ESTRUCTURADA DE ANOTACIONES Y ACTOS (POR LOTES):\n---\n{lotesConsolidadosJson}\n---\n\n" +
+               "Con base en la cabecera del folio y el consolidado completo de anotaciones/actos, genera el objeto JSON completo del diagnóstico jurídico conforme al esquema requerido. No omitas anotaciones ni actos relevantes del consolidado.";
+    }
 
-    private const string CapEstructura = """
-                                          Sigue estrictamente la siguiente estructura de 9 CAPÍTULOS:
+    private const string PlantillaSystemMap = """
+                                              Eres un extractor registral colombiano de alta precisión. Tu única tarea es leer un segmento (lote) de un documento predial (CTL, VUR o Escritura) y extraer de manera fiel y estructurada todas las anotaciones, actos de tradición y titulares que aparezcan en ese segmento.
 
-                                          1. INFORMACIÓN GENERAL DEL PREDIO:
-                                             - Tabla de 2 columnas (Campo | Detalle) con: Nombre del Predio, Vereda, Municipio, Departamento, Folio de Matrícula (FMI), Cédula Catastral / NUPRE, Oficina de Registro (ORIP), Estado del Folio (Activo/Cerrado/Sustituido/Cancelado), Folio Matriz, Folios Derivados, Fecha de Expedición del Certificado.
-                                             - Regla de formato: "Mayúscula Al Inicio De Cada Palabra" en los valores descriptivos.
+                                              REGLAS ESTRICTAS:
+                                              - Devuelve ÚNICAMENTE un objeto JSON válido, sin texto adicional ni bloques ```json.
+                                              - No inventes datos ni completes campos que no figuren en este lote.
+                                              - Usa cadenas vacías ("") o arreglos vacíos ([]) cuando no haya datos.
 
-                                          2. ÁREAS Y CABIDAS REGISTRALES (MÁXIMO DOS PÁRRAFOS CORTOS):
-                                             - Párrafo 1 (Origen y Cabida Actual): Cabida registrada y acto de origen (Tipo/Fecha/Notaría).
-                                             - Párrafo 2 CONDICIONAL (Análisis de Segregaciones): Confirmar si existen o no segregaciones/ventas parciales y concluir con el 'Área Remanente Real' disponible para la intervención. Si no existen segregaciones, OMITIR por completo este segundo párrafo.
-                                             - Resumen estructurado: Área Según FMI, Área en Adjudicación Inicial, Desenglobes/Ventas Parciales, Área Remanente Real (formato: [X] Ha + [Y] m²).
+                                              ESQUEMA JSON DE SALIDA:
+                                              {
+                                                "Anotaciones": [
+                                                  {
+                                                    "NumeroAnotacion": "string (3 dígitos, ej. 001)",
+                                                    "Fecha": "string (DD-MM-YYYY)",
+                                                    "Especificacion": "string (Mayúscula Inicial)",
+                                                    "CodigoSnr": "string (4 dígitos)",
+                                                    "NaturalezaJuridica": "string",
+                                                    "HechoRegistral": "string (hecho fáctico, instrumento, fecha y notaría/oficina)",
+                                                    "AnalisisJuridico": "string (máximo 2 oraciones breves)",
+                                                    "EsGravamen": true,
+                                                    "EsMedidaCautelar": false
+                                                  }
+                                                ],
+                                                "TradicionActos": [
+                                                  {
+                                                    "Anio": "string (AAAA)",
+                                                    "NumeroAnotacion": "string (3 dígitos)",
+                                                    "Fecha": "string (DD-MM-YYYY)",
+                                                    "ActoJuridico": "string (Código SNR y nombre)",
+                                                    "CodigoSnr": "string (4 dígitos)",
+                                                    "CadenaDeDominio": "string (De: / A:)",
+                                                    "AnalisisJuridico": "string",
+                                                    "AnalisisImpacto": "string"
+                                                  }
+                                                ],
+                                                "TitularesDetectados": [
+                                                  {
+                                                    "Nombre": "string",
+                                                    "Identificacion": "string",
+                                                    "ParticipacionCuota": "string",
+                                                    "CondicionDominio": "string"
+                                                  }
+                                                ]
+                                              }
+                                              """;
 
-                                          3. DESCRIPCIÓN FÍSICA Y LINDEROS:
-                                             - Transcripción técnica de linderos según el folio y el soporte notarial/documental (Escritura/Resolución, Notaría/Entidad y Fecha).
+    private const string CapEstructuraBase = """
+                                              Sigue estrictamente la estructura de 9 CAPÍTULOS (los capítulos 6 y 7 se detallan según el propósito del análisis en el contexto de la solicitud):
 
-                                          4. TITULARIDAD DEL INMUEBLE:
-                                             - Tabla: [Nombre del Titular | Identificación | % Participación | Condición del Dominio (Propietario/Usufructuario/Coposeedor/etc.)].
-                                             - Título y modo de adquisición en UNA SOLA oración concisa.
-                                             - Análisis de capacidad legal y disposición en un párrafo, sin repetir fechas ni notarías ya mencionadas.
+                                              1. INFORMACIÓN GENERAL DEL PREDIO:
+                                                 - Tabla de 2 columnas (Campo | Detalle) con: Nombre del Predio, Vereda, Municipio, Departamento, Folio de Matrícula (FMI), Cédula Catastral / NUPRE, Oficina de Registro (ORIP), Estado del Folio (Activo/Cerrado/Sustituido/Cancelado), Folio Matriz, Folios Derivados, Fecha de Expedición del Certificado.
+                                                 - Regla de formato: "Mayúscula Al Inicio De Cada Palabra" en los valores descriptivos.
 
-                                          5. ANÁLISIS DE LA TRADICIÓN Y TRACTO SUCESIVO (PARA ANEXO DE SOPORTE):
-                                             - Tabla Cronológica: [Anotación N° | Fecha | Acto Jurídico (Código SNR) | Cadena de Dominio (De: / A:) | Análisis de Impacto].
-                                             - Regla de Anotación 001: Rastrear la complementación para identificar tradente y adjudicatario en divisiones materiales/segregaciones.
-                                             - A continuación, detalle de cada acto registral relevante con su Hecho Registral y Análisis Jurídico.
+                                              2. ÁREAS Y CABIDAS REGISTRALES (MÁXIMO DOS PÁRRAFOS CORTOS):
+                                                 - Párrafo 1 (Origen y Cabida Actual): Cabida registrada y acto de origen (Tipo/Fecha/Notaría).
+                                                 - Párrafo 2 CONDICIONAL (Análisis de Segregaciones): Confirmar si existen o no segregaciones/ventas parciales y concluir con el 'Área Remanente Real' disponible para la intervención. Si no existen segregaciones, OMITIR por completo este segundo párrafo.
+                                                 - Resumen estructurado: Área Según FMI, Área en Adjudicación Inicial, Desenglobes/Ventas Parciales, Área Remanente Real (formato: [X] Ha + [Y] m²).
 
-                                          6. RIESGOS JURÍDICOS (MARCO LEY 1274 DE 2009):
-                                             - Cada riesgo en 3-4 oraciones de la forma: [Riesgo: Bajo / Medio / Alto] - [Tipo de Riesgo (Anotación N°)]: 1. Hallazgo -> 2. Efecto legal -> 3. Impacto en la servidumbre transitoria -> 4. Instrucción de gestión.
-                                             - Evaluar: Hipotecas, Embargos, Medidas penales/SAE, Falsa tradición, Sucesiones, Limitaciones, Condición resolutoria, Naturaleza fiscal, Actuaciones ANT y Determinantes Ambientales/UAF.
-                                             - Regla de Cero Riesgos: Si no hay hallazgos negativos, deja el arreglo AlertasJuridicas vacío ([]) y no generes alertas; el informe jurídico redactará automáticamente la certificación de cero riesgos con el texto estandarizado.
+                                              3. DESCRIPCIÓN FÍSICA Y LINDEROS:
+                                                 - Transcripción técnica de linderos según el folio y el soporte notarial/documental (Escritura/Resolución, Notaría/Entidad y Fecha).
 
-                                          7. DIAGNÓSTICO JURÍDICO EJECUTIVO (EN UN SOLO PÁRRAFO PROFESIONAL):
-                                             - Dictamen final de viabilidad: Viable / Viable Condicionado / No Viable, sin repetir cédulas ni nombres del capítulo 4.
-                                             - Mantén el estándar de conclusión: "Por lo tanto, se concluye que el predio cuenta con plena VIABILIDAD JURÍDICA / VIABILIDAD JURÍDICA CONDICIONADA a [requisito] / NO ES VIABLE JURÍDICAMENTE ... para adelantar los trámites de gestión predial y negociación de la servidumbre transitoria para la exploración sísmica conforme a la Ley 1274 de 2009."
+                                              4. TITULARIDAD DEL INMUEBLE:
+                                                 - Tabla: [Nombre del Titular | Identificación | % Participación | Condición del Dominio (Propietario/Usufructuario/Coposeedor/etc.)].
+                                                 - Título y modo de adquisición en UNA SOLA oración concisa.
+                                                 - Análisis de capacidad legal y disposición en un párrafo, sin repetir fechas ni notarías ya mencionadas.
 
-                                          8. OBSERVACIONES Y RECOMENDACIONES:
-                                             - Recomendaciones prácticas y directas para el equipo de gestión predial y social en campo (listado).
-                                             - INCLUSIÓN OBLIGATORIA (OBSERVACIÓN AMBIENTAL): "Verificación en RUNAP: Se recomienda validar de forma preventiva la ubicación geográfica del predio en el portal oficial del RUNAP (Registro Único Nacional de Áreas Protegidas), a fin de descartar solapamientos con zonas de conservación estricta o parques naturales no susceptibles de intervención."
-                                             - INCLUSIÓN OBLIGATORIA (EXCLUSIÓN DE RESPONSABILIDAD): "Alcance del Estudio y Antecedentes: El presente diagnóstico constituye un análisis estrictamente registral y catastral. La plataforma y el equipo consultor no realizan consultas ni validaciones en bases de datos judiciales, antecedentes penales ni listas restrictivas (OFAC), recayendo la debida diligencia sobre las partes que suscriban eventuales acuerdos o negociaciones directas."
-                                             - Estas dos inclusiones SIEMPRE deben estar presentes, incluso cuando no haya observaciones adicionales.
+                                              5. ANÁLISIS DE LA TRADICIÓN Y TRACTO SUCESIVO (PARA ANEXO DE SOPORTE):
+                                                 - Tabla Cronológica: [Anotación N° | Fecha | Acto Jurídico (Código SNR) | Cadena de Dominio (De: / A:) | Análisis de Impacto].
+                                                 - Regla de Anotación 001: Rastrear la complementación para identificar tradente y adjudicatario en divisiones materiales/segregaciones.
+                                                 - A continuación, detalle de cada acto registral relevante con su Hecho Registral y Análisis Jurídico.
 
-                                          9. DOCUMENTOS ANALIZADOS:
-                                             - Lista viñeteada EXCLUSIVA según el tipo de documento fuente aportado (VUR, ORIP, Escritura, Resolución, Sentencia, Hijuela o Soporte técnico). Prohibido inventar documentos.
-                                          """;
+                                              8. OBSERVACIONES Y RECOMENDACIONES:
+                                                 - Recomendaciones prácticas y directas de gestión o saneamiento predial (listado).
+                                                 - NO redactes textos fijos de RUNAP ni cláusulas de exclusión de responsabilidad; deja ObservacionAmbiental y ExclusionResponsabilidad en cadena vacía ("") porque la plataforma los inyecta de forma determinista.
+
+                                              9. DOCUMENTOS ANALIZADOS:
+                                                 - Lista viñeteada EXCLUSIVA según el tipo de documento fuente aportado (VUR, ORIP, Escritura, Resolución, Sentencia, Hijuela o Soporte técnico). Prohibido inventar documentos.
+                                              """;
 
     private const string InstruccionesSalida = """
                                                 INSTRUCCIONES DE SALIDA ESTRICTA:
@@ -189,14 +302,14 @@ public static class LegalPromptBuilder
                                           "AlertasJuridicas": [
                                             {
                                               "Titulo": "string (Tipo de Riesgo con Anotación N°)",
-                                              "Descripcion": "string (3-4 oraciones: 1. Hallazgo -> 2. Efecto legal -> 3. Impacto en la servidumbre transitoria -> 4. Instrucción de gestión)",
+                                              "Descripcion": "string (3-4 oraciones: 1. Hallazgo -> 2. Efecto legal -> 3. Impacto en la operación -> 4. Instrucción de gestión)",
                                               "NivelRiesgo": "Bajo | Medio | Alto",
                                               "Recomendacion": "string"
                                             }
                                           ],
-                                          "Observaciones": ["recomendaciones para el equipo de gestión predial y social en campo"],
-                                          "ObservacionAmbiental": "string (Texto estandarizado de Verificación en RUNAP. Siempre obligatoria)",
-                                          "ExclusionResponsabilidad": "string (Texto estandarizado de Alcance del Estudio y Antecedentes. Siempre obligatoria)",
+                                          "Observaciones": ["recomendaciones prácticas de gestión y saneamiento"],
+                                          "ObservacionAmbiental": "",
+                                          "ExclusionResponsabilidad": "",
                                           "DocumentosAnalizados": ["lista viñeteada de documentos aportados y cotejados"],
                                          "NumeroEscritura": "string (solo Escritura Pública)",
                                          "Notaria": "string (solo Escritura Pública)",
@@ -208,10 +321,8 @@ public static class LegalPromptBuilder
                                        }
                                        """;
 
-    private static readonly string PlantillaSystem = string.Concat(
-        Rol,
-        "\n\n",
-        CapEstructura,
+    private static readonly string PlantillaSystemBase = string.Concat(
+        CapEstructuraBase,
         "\n\n",
         InstruccionesSalida,
         "\n\n",
