@@ -58,11 +58,13 @@ public sealed class AnalisisPredialService : IAnalisisPredialService
         CancellationToken cancellationToken = default)
     {
         ExtraccionPreAnalisisDto extraccion = await _pdfExtractorService.ExtraerPreAnalisisAsync(pdfStream, cancellationToken);
+        string fmiNormalizado = FolioTextoHelper.NormalizarFmi(extraccion.MatriculaFMI);
+        extraccion.MatriculaFMI = fmiNormalizado;
         ClasificacionDocumentoDto clasificacion = _documentClassifierService.Clasificar(extraccion.TextoExtraido);
 
-        List<AnalisisPredial> vigentes = string.IsNullOrWhiteSpace(extraccion.MatriculaFMI)
+        List<AnalisisPredial> vigentes = string.IsNullOrWhiteSpace(fmiNormalizado)
             ? new List<AnalisisPredial>()
-            : await _repository.ListarVigentesPorFmiAsync(extraccion.MatriculaFMI, empresaId, cancellationToken);
+            : await _repository.ListarVigentesPorFmiAsync(fmiNormalizado, empresaId, cancellationToken);
 
         AnalisisPredial? analisisPrevio = vigentes.FirstOrDefault();
 
@@ -113,18 +115,36 @@ public sealed class AnalisisPredialService : IAnalisisPredialService
 
         string idioma = ComparadorAnalisisService.NormalizarIdioma(solicitud.Idioma);
 
+        byte[] pdfBytes = await LeerBytesPdfAsync(pdfStream, cancellationToken);
+        using var msExtraccion = new MemoryStream(pdfBytes, writable: false);
+
         var swExtraccion = Stopwatch.StartNew();
-        string textoCtl = await _pdfExtractorService.ExtraerTextoCompletoAsync(pdfStream, cancellationToken);
+        string textoCtl = await _pdfExtractorService.ExtraerTextoCompletoAsync(msExtraccion, cancellationToken);
         swExtraccion.Stop();
         _telemetry.LogStage("Etapa 1 (Extracción PDF)", swExtraccion.ElapsedMilliseconds, $"longitud texto: {textoCtl.Length} chars");
 
         var swClaude = Stopwatch.StartNew();
-        ClaudeAnalisisResultadoDto resultadoClaude = await _claudeApiService.AnalizarDocumentoAsync(
-            textoCtl,
-            solicitud.Proposito,
-            solicitud.TipoDocumento,
-            idioma,
-            cancellationToken);
+        ClaudeAnalisisResultadoDto resultadoClaude;
+        if (FolioTextoHelper.EsTextoIlegible(textoCtl))
+        {
+            _telemetry.LogStage("Etapa 1b (Fallback PDF nativo)", 0, "Texto ilegible por fuente sin mapeo Unicode; usando lectura visual nativa.");
+            resultadoClaude = await _claudeApiService.AnalizarPdfNativoAsync(
+                pdfBytes,
+                solicitud.Proposito,
+                solicitud.TipoDocumento,
+                null,
+                idioma,
+                cancellationToken);
+        }
+        else
+        {
+            resultadoClaude = await _claudeApiService.AnalizarDocumentoAsync(
+                textoCtl,
+                solicitud.Proposito,
+                solicitud.TipoDocumento,
+                idioma,
+                cancellationToken);
+        }
         swClaude.Stop();
         _telemetry.LogStage("Etapa 2 (Llamada Claude)", swClaude.ElapsedMilliseconds, $"tokens totales: {resultadoClaude.TotalTokens}");
 
@@ -156,8 +176,11 @@ public sealed class AnalisisPredialService : IAnalisisPredialService
             Mensaje = en ? "Extracting text from document..." : "Extrayendo texto del documento..."
         });
 
+        byte[] pdfBytes = await LeerBytesPdfAsync(pdfStream, cancellationToken);
+        using var msExtraccion = new MemoryStream(pdfBytes, writable: false);
+
         var swExtraccion = Stopwatch.StartNew();
-        string textoCtl = await _pdfExtractorService.ExtraerTextoCompletoAsync(pdfStream, cancellationToken);
+        string textoCtl = await _pdfExtractorService.ExtraerTextoCompletoAsync(msExtraccion, cancellationToken);
         swExtraccion.Stop();
         _telemetry.LogStage("Etapa 1 (Extracción PDF streaming)", swExtraccion.ElapsedMilliseconds, $"longitud texto: {textoCtl.Length} chars");
 
@@ -174,13 +197,28 @@ public sealed class AnalisisPredialService : IAnalisisPredialService
         }
 
         var swClaude = Stopwatch.StartNew();
-        ClaudeAnalisisResultadoDto resultadoClaude = await _claudeApiService.AnalizarDocumentoStreamingAsync(
-            textoCtl,
-            solicitud.Proposito,
-            solicitud.TipoDocumento,
-            ReportarProgresoClaude,
-            idioma,
-            cancellationToken);
+        ClaudeAnalisisResultadoDto resultadoClaude;
+        if (FolioTextoHelper.EsTextoIlegible(textoCtl))
+        {
+            _telemetry.LogStage("Etapa 1b (Fallback PDF nativo streaming)", 0, "Texto ilegible por fuente sin mapeo Unicode; usando lectura visual nativa.");
+            resultadoClaude = await _claudeApiService.AnalizarPdfNativoAsync(
+                pdfBytes,
+                solicitud.Proposito,
+                solicitud.TipoDocumento,
+                ReportarProgresoClaude,
+                idioma,
+                cancellationToken);
+        }
+        else
+        {
+            resultadoClaude = await _claudeApiService.AnalizarDocumentoStreamingAsync(
+                textoCtl,
+                solicitud.Proposito,
+                solicitud.TipoDocumento,
+                ReportarProgresoClaude,
+                idioma,
+                cancellationToken);
+        }
         swClaude.Stop();
         _telemetry.LogStage("Etapa 2 (Llamada Claude streaming)", swClaude.ElapsedMilliseconds, $"tokens totales: {resultadoClaude.TotalTokens}");
 
@@ -225,6 +263,7 @@ public sealed class AnalisisPredialService : IAnalisisPredialService
         {
             resultado.MatriculaFMI = solicitud.MatriculaFMI.Trim();
         }
+        resultado.MatriculaFMI = FolioTextoHelper.NormalizarFmi(resultado.MatriculaFMI);
 
         AnalisisPredialMapper.AplicarClausulasDeterministas(resultado, idioma);
 
@@ -397,11 +436,12 @@ public sealed class AnalisisPredialService : IAnalisisPredialService
     public async Task<ReporteWordDto> DescargarReporteWordAsync(
         Guid analisisId,
         Guid empresaId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Guid? usuarioId = null)
     {
         using var scope = _telemetry.BeginScope(analisisId, empresaId);
 
-        DiagnosticoPredialModel model = await ObtenerModeloDominioAsync(analisisId, empresaId, cancellationToken);
+        DiagnosticoPredialModel model = await ObtenerModeloDominioAsync(analisisId, empresaId, usuarioId, cancellationToken);
 
         var swWord = Stopwatch.StartNew();
         byte[] bytes = await _diagnosticoWordGeneratorService.GenerarDiagnosticoWordAsync(model, cancellationToken);
@@ -418,11 +458,12 @@ public sealed class AnalisisPredialService : IAnalisisPredialService
     public async Task<ReporteWordDto> DescargarAnexoTractoWordAsync(
         Guid analisisId,
         Guid empresaId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Guid? usuarioId = null)
     {
         using var scope = _telemetry.BeginScope(analisisId, empresaId);
 
-        DiagnosticoPredialModel model = await ObtenerModeloDominioAsync(analisisId, empresaId, cancellationToken);
+        DiagnosticoPredialModel model = await ObtenerModeloDominioAsync(analisisId, empresaId, usuarioId, cancellationToken);
 
         var swAnexo = Stopwatch.StartNew();
         byte[] bytes = await _diagnosticoWordGeneratorService.GenerarAnexoTractoWordAsync(model, cancellationToken);
@@ -448,10 +489,11 @@ public sealed class AnalisisPredialService : IAnalisisPredialService
     public async Task<AnalisisPredialResponseDto?> ObtenerDetallePorIdAsync(
         Guid analisisId,
         Guid empresaId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        Guid? usuarioId = null)
     {
         AnalisisPredial? analisis = await _repository.ObtenerPorIdAsync(analisisId, cancellationToken);
-        if (analisis is null || analisis.EmpresaId != empresaId)
+        if (analisis is null || !await TieneAccesoAsync(analisis, empresaId, usuarioId, cancellationToken))
         {
             return null;
         }
@@ -484,12 +526,12 @@ public sealed class AnalisisPredialService : IAnalisisPredialService
         };
     }
 
-    public async Task EnviarReportePorCorreoAsync(Guid analisisId, Guid empresaId, string destinatario, CancellationToken cancellationToken = default)
+    public async Task EnviarReportePorCorreoAsync(Guid analisisId, Guid empresaId, string destinatario, CancellationToken cancellationToken = default, Guid? usuarioId = null)
     {
         using var scope = _telemetry.BeginScope(analisisId, empresaId);
 
         AnalisisPredial? analisis = await _repository.ObtenerPorIdAsync(analisisId, cancellationToken);
-        if (analisis is null || analisis.EmpresaId != empresaId)
+        if (analisis is null || !await TieneAccesoAsync(analisis, empresaId, usuarioId, cancellationToken))
         {
             throw new KeyNotFoundException("El análisis predial solicitado no existe.");
         }
@@ -510,16 +552,38 @@ public sealed class AnalisisPredialService : IAnalisisPredialService
         }
     }
 
-    private async Task<DiagnosticoPredialModel> ObtenerModeloDominioAsync(Guid analisisId, Guid empresaId, CancellationToken cancellationToken)
+    private async Task<DiagnosticoPredialModel> ObtenerModeloDominioAsync(Guid analisisId, Guid empresaId, Guid? usuarioId, CancellationToken cancellationToken)
     {
         AnalisisPredial? analisis = await _repository.ObtenerPorIdAsync(analisisId, cancellationToken);
 
-        if (analisis is null || analisis.EmpresaId != empresaId)
+        if (analisis is null || !await TieneAccesoAsync(analisis, empresaId, usuarioId, cancellationToken))
         {
             throw new KeyNotFoundException("El análisis predial solicitado no existe.");
         }
 
         return ConvertirAModeloDominio(analisis);
+    }
+
+    private async Task<bool> TieneAccesoAsync(AnalisisPredial analisis, Guid empresaId, Guid? usuarioId, CancellationToken cancellationToken)
+    {
+        if (analisis.EmpresaId == empresaId)
+        {
+            return true;
+        }
+
+        return usuarioId.HasValue && await _repository.UsuarioTieneAccesoAsync(analisis.Id, usuarioId.Value, cancellationToken);
+    }
+
+    private static async Task<byte[]> LeerBytesPdfAsync(Stream pdfStream, CancellationToken cancellationToken)
+    {
+        if (pdfStream.CanSeek)
+        {
+            pdfStream.Position = 0;
+        }
+
+        using var ms = new MemoryStream();
+        await pdfStream.CopyToAsync(ms, cancellationToken);
+        return ms.ToArray();
     }
 
     private static DiagnosticoPredialModel ConvertirAModeloDominio(AnalisisPredial analisis)

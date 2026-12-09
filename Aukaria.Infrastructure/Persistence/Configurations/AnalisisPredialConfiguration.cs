@@ -28,5 +28,9 @@ public class AnalisisPredialConfiguration : IEntityTypeConfiguration<AnalisisPre
         builder.HasIndex(a => new { a.MatriculaFMI, a.EmpresaId });
         builder.HasIndex(a => new { a.EmpresaId, a.MatriculaFMI, a.FechaExpedicionCertificado });
         builder.HasIndex(a => new { a.UsuarioId, a.Reemplazado, a.FechaAnalisis });
+        builder.HasIndex(a => a.MatriculaFMI)
+            .IsUnique()
+            .HasDatabaseName("IX_AnalisisPrediales_MatriculaFMI_Vigente")
+            .HasFilter("\"Reemplazado\" = false AND \"MatriculaFMI\" <> ''");
     }
 }

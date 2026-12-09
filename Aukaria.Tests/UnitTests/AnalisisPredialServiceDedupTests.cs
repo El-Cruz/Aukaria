@@ -58,6 +58,10 @@ public sealed class AnalisisPredialServiceDedupTests
         public Task<ClaudeAnalisisResultadoDto> AnalizarDocumentoStreamingAsync(
             string textoDocumento, PropositoAnalisis proposito, TipoDocumentoJuridico tipoDocumento, Func<ProgresoAnalisisDto, Task> onProgreso, string idioma = "es", CancellationToken cancellationToken = default) =>
             AnalizarDocumentoAsync(textoDocumento, proposito, tipoDocumento, idioma, cancellationToken);
+
+        public Task<ClaudeAnalisisResultadoDto> AnalizarPdfNativoAsync(
+            byte[] pdfBytes, PropositoAnalisis proposito, TipoDocumentoJuridico tipoDocumento, Func<ProgresoAnalisisDto, Task>? onProgreso = null, string idioma = "es", CancellationToken cancellationToken = default) =>
+            AnalizarDocumentoAsync("PDF_NATIVO", proposito, tipoDocumento, idioma, cancellationToken);
     }
 
     private static AnalisisPredialService CrearServicio(InMemoryTestAnalisisPredialRepository repo, params AnalisisResultadoJsonDto[] respuestas) =>
@@ -140,5 +144,45 @@ public sealed class AnalisisPredialServiceDedupTests
         var vigentes = await repo.ListarVigentesPorFmiAsync("50N-20825378", EmpresaId);
         Assert.Single(vigentes);
         Assert.Equal(r1.Id, vigentes[0].Id);
+    }
+
+    [Fact]
+    public async Task ProcesarPorOtroUsuarioYEmpresa_ActualizaHistorialYAccesoGlobalConNotas()
+    {
+        var repo = new InMemoryTestAnalisisPredialRepository();
+        var svc = CrearServicio(repo,
+            CrearDto("10/03/2026", anotaciones: 1),
+            CrearDto("25/04/2026", anotaciones: 2));
+
+        Guid empresaA = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        Guid usuarioA = Guid.Parse("22222222-2222-2222-2222-222222222222");
+        Guid empresaB = Guid.Parse("33333333-3333-3333-3333-333333333333");
+        Guid usuarioB = Guid.Parse("44444444-4444-4444-4444-444444444444");
+
+        var r1 = await svc.ProcesarAnalisisCtlAsync(
+            new SolicitudAnalisisRequestDto { EmpresaId = empresaA, UsuarioId = usuarioA, MatriculaFMI = "50N-20825378" },
+            new MemoryStream());
+
+        var r2 = await svc.ProcesarAnalisisCtlAsync(
+            new SolicitudAnalisisRequestDto { EmpresaId = empresaB, UsuarioId = usuarioB, MatriculaFMI = " 50n - 20825378 " },
+            new MemoryStream());
+
+        var vigentes = await repo.ListarVigentesPorFmiAsync("50N-20825378", empresaA);
+        Assert.Single(vigentes);
+        Assert.Equal(r2.Id, vigentes[0].Id);
+
+        var historialA = await svc.ObtenerHistorialAsync(usuarioA);
+        Assert.Single(historialA);
+        Assert.Equal(r2.Id, historialA[0].Id);
+        Assert.True(historialA[0].ActualizadoPorOtroUsuario);
+
+        var historialB = await svc.ObtenerHistorialAsync(usuarioB);
+        Assert.Single(historialB);
+        Assert.Equal(r2.Id, historialB[0].Id);
+        Assert.False(historialB[0].ActualizadoPorOtroUsuario);
+
+        var detalleParaA = await svc.ObtenerDetallePorIdAsync(r2.Id, empresaA, CancellationToken.None, usuarioA);
+        Assert.NotNull(detalleParaA);
+        Assert.Contains(detalleParaA!.Resultado.Observaciones, o => o.Contains("Obs del 10/03/2026"));
     }
 }

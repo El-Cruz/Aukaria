@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using Aukaria.Application.DTOs;
@@ -81,6 +82,10 @@ public sealed class PdfExtractorService : IPdfExtractorService
         @"(?:C[ÉE]DULA\s+CATASTRAL|MATR[ÍI]CULA\s+INMOBILIARIA|C[ÍI]RCULO\s+REGISTRAL|NOMBRE(?:\s+DEL)?\s+PREDIO|\bORIP\b|\bMUNICIPIO\b|\bANOTACION\b|\bNUPRE\b|\bCODIGO\b)",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    public static string NormalizarFmi(string? raw) => FolioTextoHelper.NormalizarFmi(raw);
+    public static string RemoverDiacriticos(string? texto) => FolioTextoHelper.RemoverDiacriticos(texto);
+    public static bool EsTextoIlegible(string? texto) => FolioTextoHelper.EsTextoIlegible(texto);
+
     public Task<ExtraccionPreAnalisisDto> ExtraerPreAnalisisAsync(Stream pdfStream, CancellationToken cancellationToken = default)
     {
         if (pdfStream.CanSeek)
@@ -123,12 +128,13 @@ public sealed class PdfExtractorService : IPdfExtractorService
             string textoPagina = pdf.GetPage(i).Text;
             textoAcumulado.AppendLine(textoPagina);
 
-            if (fmi is null)
+            if (fmi is null && !EsTextoIlegible(textoPagina))
             {
                 fmi = ExtraerFmiNormalizado(textoPagina);
             }
 
-            if (fmi is not null && PatronSenalFuerteClasificacion.IsMatch(textoAcumulado.ToString()))
+            string acumuladoSinDiacriticos = RemoverDiacriticos(textoAcumulado.ToString());
+            if (fmi is not null && PatronSenalFuerteClasificacion.IsMatch(acumuladoSinDiacriticos))
             {
                 break;
             }
@@ -140,28 +146,40 @@ public sealed class PdfExtractorService : IPdfExtractorService
         logger.LogInformation("Pre-análisis PDF extraído en {DuracionMs} ms ({Paginas} páginas totales).",
             sw.ElapsedMilliseconds, totalPaginas);
 
+        if (EsTextoIlegible(texto))
+        {
+            logger.LogWarning("El PDF contiene texto no legible (posible fuente sin mapeo Unicode); se omitirá pre-análisis textual.");
+            return new ExtraccionPreAnalisisDto
+            {
+                MatriculaFMI = string.Empty,
+                TextoExtraido = string.Empty
+            };
+        }
+
         if (fmi is null)
         {
             fmi = ExtraerFmiNormalizado(texto);
         }
 
+        string textoSinDiacriticos = RemoverDiacriticos(texto);
         return new ExtraccionPreAnalisisDto
         {
             MatriculaFMI = fmi ?? string.Empty,
-            CedulaCatastral = NormalizarCatastral(ExtraerPrimera(texto, PatronCedulaCatastral)),
-            Nupre = NormalizarMetadato(ExtraerPrimera(texto, PatronNupre)),
-            Orip = NormalizarMetadato(ExtraerPrimera(texto, PatronOrip)),
-            NombrePredio = NormalizarMetadato(ExtraerPrimera(texto, PatronNombrePredio)),
-            Municipio = NormalizarMetadato(ExtraerPrimera(texto, PatronMunicipio)),
-            FechaExpedicionCertificado = ComparadorAnalisisService.ParsearFechaTexto(ExtraerPrimera(texto, PatronFechaExpedicion)),
+            CedulaCatastral = NormalizarCatastral(ExtraerPrimera(textoSinDiacriticos, PatronCedulaCatastral)),
+            Nupre = NormalizarMetadato(ExtraerPrimera(textoSinDiacriticos, PatronNupre)),
+            Orip = NormalizarMetadato(ExtraerPrimera(textoSinDiacriticos, PatronOrip)),
+            NombrePredio = NormalizarMetadato(ExtraerPrimera(textoSinDiacriticos, PatronNombrePredio)),
+            Municipio = NormalizarMetadato(ExtraerPrimera(textoSinDiacriticos, PatronMunicipio)),
+            FechaExpedicionCertificado = ComparadorAnalisisService.ParsearFechaTexto(ExtraerPrimera(textoSinDiacriticos, PatronFechaExpedicion)),
             TextoExtraido = texto
         };
     }
 
     private static string? ExtraerFmiNormalizado(string texto)
     {
-        string? captura = ExtraerPrimera(texto, PatronFmiEtiquetado)
-            ?? ExtraerPrimera(texto, PatronFmiSucio);
+        string sinDiacriticos = RemoverDiacriticos(texto);
+        string? captura = ExtraerPrimera(sinDiacriticos, PatronFmiEtiquetado)
+            ?? ExtraerPrimera(sinDiacriticos, PatronFmiSucio);
         if (captura is null)
         {
             return null;
@@ -169,7 +187,7 @@ public sealed class PdfExtractorService : IPdfExtractorService
 
         Match partes = PatronFmiPartes.Match(captura);
         return partes.Success
-            ? $"{partes.Groups["prefijo"].Value.ToUpperInvariant()}-{partes.Groups["digitos"].Value}"
+            ? NormalizarFmi($"{partes.Groups["prefijo"].Value}-{partes.Groups["digitos"].Value}")
             : null;
     }
 

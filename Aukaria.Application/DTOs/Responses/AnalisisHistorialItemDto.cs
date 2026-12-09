@@ -14,4 +14,6 @@ public sealed class AnalisisHistorialItemDto
     public DateTime FechaAnalisis { get; set; }
     public DateOnly? FechaExpedicionCertificado { get; set; }
     public string Idioma { get; set; } = "es";
+    public bool ActualizadoPorOtroUsuario { get; set; }
+    public DateTime? FechaUltimaActualizacionUtc { get; set; }
 }

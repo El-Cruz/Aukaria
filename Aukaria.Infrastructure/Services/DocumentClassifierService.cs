@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Aukaria.Application.DTOs;
 using Aukaria.Application.Interfaces;
+using Aukaria.Application.Services;
 using Aukaria.Domain.Enums;
 
 namespace Aukaria.Infrastructure.Services;
@@ -19,6 +20,9 @@ public sealed class DocumentClassifierService : IDocumentClassifierService
     private static readonly Regex[] PatronesVur =
     [
         new(@"VENTANILLA\s+UNICA\s+REGISTRAL", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+        new(@"CONSULTAS\s+VUR", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+        new(@"VUR\.GOV\.CO", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+        new(@"DATOS\s+BASICOS\s*[-–]\s*CERTIFICADO\s+DE\s+TRADICION", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
         new(@"INFORMACION\s+REGISTRAL", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
         new(@"\bSNC\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)
     ];
@@ -59,9 +63,10 @@ public sealed class DocumentClassifierService : IDocumentClassifierService
             return CrearGeneral("No fue posible extraer texto del documento para clasificarlo.");
         }
 
-        string texto = textoExtraido.Length > LimiteCaracteres
+        string recorte = textoExtraido.Length > LimiteCaracteres
             ? textoExtraido[..LimiteCaracteres]
             : textoExtraido;
+        string texto = FolioTextoHelper.RemoverDiacriticos(recorte);
 
         List<string> hitsCtl = Coincidencias(texto, PatronesCtl);
         List<string> hitsVur = Coincidencias(texto, PatronesVur);
@@ -145,7 +150,11 @@ public sealed class DocumentClassifierService : IDocumentClassifierService
     private static bool EsVur(List<string> hits) => hits.Count >= 2;
 
     private static bool EsVurUnicoFuerte(List<string> hits) =>
-        hits.Any(h => h.Equals("VENTANILLA UNICA REGISTRAL", StringComparison.OrdinalIgnoreCase));
+        hits.Any(h =>
+            h.Equals("VENTANILLA UNICA REGISTRAL", StringComparison.OrdinalIgnoreCase) ||
+            h.Equals("CONSULTAS VUR", StringComparison.OrdinalIgnoreCase) ||
+            h.Equals("VUR.GOV.CO", StringComparison.OrdinalIgnoreCase) ||
+            h.Contains("DATOS BASICOS", StringComparison.OrdinalIgnoreCase));
 
     private static bool EsEscritura(List<string> hits) =>
         hits.Count >= 2 ||

@@ -276,7 +276,7 @@ public sealed class AnalisisPredialController : ControllerBase
                     if (job.AnalisisPredialId is Guid analisisId)
                     {
                         AnalisisPredialResponseDto? detalle = await _analisisService.ObtenerDetallePorIdAsync(
-                            analisisId, empresaIdToken.Value, cancellationToken);
+                            analisisId, empresaIdToken.Value, cancellationToken, ObtenerUsuarioIdAutenticado());
                         if (detalle is not null)
                         {
                             await EnviarEventoAsync("resultado", detalle, sseLock);
@@ -489,7 +489,8 @@ public sealed class AnalisisPredialController : ControllerBase
             return Unauthorized("Identificador de empresa no válido en el token.");
         }
 
-        AnalisisPredialResponseDto? detalle = await _analisisService.ObtenerDetallePorIdAsync(id, empresaIdToken.Value, cancellationToken);
+        AnalisisPredialResponseDto? detalle = await _analisisService.ObtenerDetallePorIdAsync(
+            id, empresaIdToken.Value, cancellationToken, ObtenerUsuarioIdAutenticado());
         if (detalle is null)
         {
             return NotFound("El análisis predial especificado no fue encontrado.");
@@ -509,7 +510,8 @@ public sealed class AnalisisPredialController : ControllerBase
 
         try
         {
-            ReporteWordDto reporte = await _analisisService.DescargarReporteWordAsync(id, empresaIdToken.Value, cancellationToken);
+            ReporteWordDto reporte = await _analisisService.DescargarReporteWordAsync(
+                id, empresaIdToken.Value, cancellationToken, ObtenerUsuarioIdAutenticado());
             return File(
                 reporte.Archivo,
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -532,7 +534,8 @@ public sealed class AnalisisPredialController : ControllerBase
 
         try
         {
-            ReporteWordDto reporte = await _analisisService.DescargarAnexoTractoWordAsync(id, empresaIdToken.Value, cancellationToken);
+            ReporteWordDto reporte = await _analisisService.DescargarAnexoTractoWordAsync(
+                id, empresaIdToken.Value, cancellationToken, ObtenerUsuarioIdAutenticado());
             return File(
                 reporte.Archivo,
                 "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -568,7 +571,8 @@ public sealed class AnalisisPredialController : ControllerBase
 
         try
         {
-            await _analisisService.EnviarReportePorCorreoAsync(id, empresaIdToken.Value, email, cancellationToken);
+            await _analisisService.EnviarReportePorCorreoAsync(
+                id, empresaIdToken.Value, email, cancellationToken, ObtenerUsuarioIdAutenticado());
             return Ok(new { mensaje = $"Reporte enviado a {email}." });
         }
         catch (KeyNotFoundException)

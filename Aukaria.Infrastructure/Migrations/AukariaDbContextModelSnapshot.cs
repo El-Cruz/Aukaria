@@ -185,6 +185,11 @@ namespace Aukaria.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("MatriculaFMI")
+                        .IsUnique()
+                        .HasDatabaseName("IX_AnalisisPrediales_MatriculaFMI_Vigente")
+                        .HasFilter("\"Reemplazado\" = false AND \"MatriculaFMI\" <> ''");
+
                     b.HasIndex("MatriculaFMI", "EmpresaId");
 
                     b.HasIndex("EmpresaId", "MatriculaFMI", "FechaExpedicionCertificado");
@@ -306,6 +311,54 @@ namespace Aukaria.Infrastructure.Migrations
                             Rol = "AnalistaPredial",
                             SubjectId = ""
                         });
+                });
+
+            modelBuilder.Entity("Aukaria.Domain.Entities.UsuarioAnalisisAcceso", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("ActualizadoPorOtroUsuario")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false);
+
+                    b.Property<Guid>("AnalisisPredialId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("EmpresaId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTime?>("FechaUltimaActualizacionUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("MatriculaFMI")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<DateTime>("PrimerAccesoUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("UltimoAccesoUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("UsuarioId")
+                        .HasColumnType("uuid");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MatriculaFMI");
+
+                    b.HasIndex("UsuarioId", "AnalisisPredialId")
+                        .IsUnique();
+
+                    b.HasIndex("UsuarioId", "MatriculaFMI")
+                        .IsUnique()
+                        .HasFilter("\"MatriculaFMI\" <> ''");
+
+                    b.ToTable("UsuarioAnalisisAccesos", (string)null);
                 });
 #pragma warning restore 612, 618
         }

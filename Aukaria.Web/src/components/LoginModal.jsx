@@ -17,6 +17,7 @@ export default function LoginModal({ onClose, onLogin, initialError = "" }) {
   const [cargando, setCargando] = useState(false)
   const [error, setError] = useState(initialError)
   const [info, setInfo] = useState("")
+  const [reenvioSegundos, setReenvioSegundos] = useState(0)
   const [providers, setProviders] = useState({ google: true })
 
   useEffect(() => {
@@ -24,6 +25,14 @@ export default function LoginModal({ onClose, onLogin, initialError = "" }) {
       if (p) setProviders(p)
     })
   }, [])
+
+  useEffect(() => {
+    if (paso !== "otp" || reenvioSegundos <= 0) return undefined
+    const timer = window.setTimeout(() => {
+      setReenvioSegundos((prev) => (prev > 0 ? prev - 1 : 0))
+    }, 1000)
+    return () => window.clearTimeout(timer)
+  }, [paso, reenvioSegundos])
 
   const MODOS = {
     login: { titulo: t("login.modeLogin"), botonCodigo: t("login.btnCodeLogin"), requiereNombre: false },
@@ -48,6 +57,7 @@ export default function LoginModal({ onClose, onLogin, initialError = "" }) {
       await solicitarOtp(correo.trim())
       setInfo(t("login.otpSent", { email: correo.trim() }))
       setPaso("otp")
+      setReenvioSegundos(45)
       setCargando(false)
     } catch (err) {
       setError(err.message || t("login.errSendCode"))
@@ -83,7 +93,24 @@ export default function LoginModal({ onClose, onLogin, initialError = "" }) {
     setError("")
     setInfo("")
     setCodigo("")
+    setReenvioSegundos(0)
     setPaso("correo")
+  }
+
+  const reenviarCodigo = async () => {
+    if (cargando || reenvioSegundos > 0) return
+    setError("")
+    setInfo("")
+    setCargando(true)
+    try {
+      await solicitarOtp(correo.trim())
+      setInfo(t("login.otpSent", { email: correo.trim() }))
+      setReenvioSegundos(45)
+    } catch (err) {
+      setError(err.message || t("login.errSendCode"))
+    } finally {
+      setCargando(false)
+    }
   }
 
   const handleGoogleLogin = () => {
@@ -222,6 +249,10 @@ export default function LoginModal({ onClose, onLogin, initialError = "" }) {
 
             {error && <p className="text-xs font-medium text-red-600">{error}</p>}
 
+            <p className="text-[11px] leading-relaxed text-neutral-500">
+              Si usas correo corporativo o institucional, revisa también Spam o Cuarentena.
+            </p>
+
             <motion.button
               type="submit"
               disabled={cargando}
@@ -232,13 +263,23 @@ export default function LoginModal({ onClose, onLogin, initialError = "" }) {
               {cargando ? t("login.verifying") : t("login.verifyBtn")}
             </motion.button>
 
-            <button
-              type="button"
-              onClick={volver}
-              className="text-center text-xs font-semibold text-neutral-500 transition-colors duration-150 hover:text-black"
-            >
-              {t("login.backChangeEmail")}
-            </button>
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <button
+                type="button"
+                disabled={cargando || reenvioSegundos > 0}
+                onClick={reenviarCodigo}
+                className="text-xs font-semibold text-neutral-600 transition-colors duration-150 hover:text-black disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {reenvioSegundos > 0 ? `Reenviar código (${reenvioSegundos}s)` : "Reenviar código"}
+              </button>
+              <button
+                type="button"
+                onClick={volver}
+                className="text-xs font-semibold text-neutral-500 transition-colors duration-150 hover:text-black"
+              >
+                {t("login.backChangeEmail")}
+              </button>
+            </div>
           </form>
         )}
 

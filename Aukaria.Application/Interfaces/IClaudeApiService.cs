@@ -20,4 +20,12 @@ public interface IClaudeApiService
         Func<ProgresoAnalisisDto, Task> onProgreso,
         string idioma = "es",
         CancellationToken cancellationToken = default);
+
+    Task<ClaudeAnalisisResultadoDto> AnalizarPdfNativoAsync(
+        byte[] pdfBytes,
+        PropositoAnalisis proposito,
+        TipoDocumentoJuridico tipoDocumento,
+        Func<ProgresoAnalisisDto, Task>? onProgreso = null,
+        string idioma = "es",
+        CancellationToken cancellationToken = default);
 }

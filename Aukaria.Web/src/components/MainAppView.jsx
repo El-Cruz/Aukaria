@@ -209,9 +209,16 @@ export default function MainAppView({
                                   {String(i + 1).padStart(2, "0")}
                                 </span>
                                 <span className="min-w-0 flex-1 leading-tight">
-                                  <span className="block truncate text-sm font-semibold text-black">{predio}</span>
+                                  <span className="flex items-center gap-2">
+                                    <span className="truncate text-sm font-semibold text-black">{predio}</span>
+                                    {h.ActualizadoPorOtroUsuario && (
+                                      <span className="shrink-0 rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-emerald-700">
+                                        Actualizado
+                                      </span>
+                                    )}
+                                  </span>
                                   <span className="mt-0.5 block font-mono text-[10px] uppercase tracking-widest text-neutral-400">
-                                    FMI {fmi} · {fechaTexto(h.FechaAnalisis)}
+                                    FMI {fmi} · {fechaTexto(h.FechaUltimaActualizacionUtc || h.FechaAnalisis)}
                                   </span>
                                 </span>
                                 <span

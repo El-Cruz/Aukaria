@@ -34,9 +34,18 @@ public sealed class EmailService : IEmailService
     public async Task<bool> EnviarOtpAsync(string destinatario, string codigoOtp, CancellationToken cancellationToken = default)
     {
         string subject = "Aukaria — Código de verificación";
-        string html = $"<p>Tu código de verificación de Aukaria es: <strong>{codigoOtp}</strong></p><p>Este código expira en 5 minutos.</p>";
+        string html = $@"<div style=""font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:480px;margin:0 auto;padding:24px;border:1px solid #e5e5e5;border-radius:12px;background:#ffffff;color:#111111"">
+  <p style=""margin:0 0 8px;font-size:12px;font-weight:700;letter-spacing:0.15em;text-transform:uppercase;color:#666666"">AUKARIA · VERIFICACIÓN DE ACCESO</p>
+  <h2 style=""margin:0 0 16px;font-size:20px;font-weight:700;color:#111111"">Tu código de verificación</h2>
+  <p style=""margin:0 0 16px;font-size:14px;line-height:1.5;color:#333333"">Ingresa el siguiente código de un solo uso para iniciar sesión en Aukaria:</p>
+  <div style=""margin:0 0 16px;padding:14px 20px;border-radius:8px;background:#f5f5f5;text-align:center;font-family:'Courier New',Courier,monospace;font-size:28px;font-weight:700;letter-spacing:0.25em;color:#111111"">{codigoOtp}</div>
+  <p style=""margin:0 0 12px;font-size:13px;color:#555555"">Este código expira en <strong>5 minutos</strong>. Si no solicitaste este acceso, puedes ignorar este mensaje.</p>
+  <hr style=""border:none;border-top:1px solid #eeeeee;margin:16px 0"" />
+  <p style=""margin:0;font-size:11px;color:#888888"">Aukaria — Plataforma de Análisis Predial</p>
+</div>";
+        string text = $"AUKARIA - Código de verificación\n\nTu código de verificación es: {codigoOtp}\n\nEste código expira en 5 minutos. Si no solicitaste este acceso, puedes ignorar este mensaje.\n\nAukaria — Plataforma de Análisis Predial";
 
-        return await EnviarViaResendAsync(destinatario, subject, html, null, null, cancellationToken);
+        return await EnviarViaResendAsync(destinatario, subject, html, text, null, null, cancellationToken);
     }
 
     public async Task<bool> EnviarReporteAsync(
@@ -48,14 +57,16 @@ public sealed class EmailService : IEmailService
     {
         string subject = $"Informe Jurídico Predial — FMI {fmi}";
         string html = $"<p>Adjunto encontrarás el informe jurídico predial correspondiente al FMI <strong>{fmi}</strong>.</p>";
+        string text = $"Adjunto encontrarás el informe jurídico predial correspondiente al FMI {fmi}.";
 
-        return await EnviarViaResendAsync(destinatario, subject, html, nombreArchivo, adjunto, cancellationToken);
+        return await EnviarViaResendAsync(destinatario, subject, html, text, nombreArchivo, adjunto, cancellationToken);
     }
 
     private async Task<bool> EnviarViaResendAsync(
         string destinatario,
         string subject,
         string html,
+        string? text,
         string? nombreArchivo,
         byte[]? adjunto,
         CancellationToken cancellationToken)
@@ -71,13 +82,20 @@ public sealed class EmailService : IEmailService
             throw new InvalidOperationException("La clave de API de Resend (RESEND_API_KEY) no está configurada en las variables de entorno.");
         }
 
+        string replyTo = _configuration?["Email:ReplyTo"] ?? "soporte@aukaria.com";
         var payload = new Dictionary<string, object?>
         {
             ["from"] = DefaultFrom,
             ["to"] = new[] { destinatario },
+            ["reply_to"] = replyTo,
             ["subject"] = subject,
             ["html"] = html
         };
+
+        if (!string.IsNullOrWhiteSpace(text))
+        {
+            payload["text"] = text;
+        }
 
         if (!string.IsNullOrWhiteSpace(nombreArchivo) && adjunto is { Length: > 0 })
         {
@@ -123,17 +141,41 @@ public sealed class EmailService : IEmailService
 
         using (response)
         {
+            string responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
             if (!response.IsSuccessStatusCode)
             {
-                string errorDetalle = await response.Content.ReadAsStringAsync(cancellationToken);
                 _logger.LogError("[RESEND ERROR] Falló el envío de correo a {Destinatario}. Status: {StatusCode}, Detalle: {Detalle}",
-                    destinatario, response.StatusCode, errorDetalle);
-                throw new HttpRequestException($"Error de Resend API al enviar a {destinatario} [{response.StatusCode}]: {errorDetalle}");
+                    destinatario, response.StatusCode, responseBody);
+                throw new HttpRequestException($"Error de Resend API al enviar a {destinatario} [{response.StatusCode}]: {responseBody}");
             }
 
-            _logger.LogInformation("[RESEND SUCCESS] Correo enviado exitosamente a {Destinatario}.", destinatario);
+            string resendId = ExtraerResendId(responseBody);
+            _logger.LogInformation("[RESEND SUCCESS] Correo enviado exitosamente a {Destinatario}. ResendId={ResendId}", destinatario, resendId);
             return true;
         }
+    }
+
+    private static string ExtraerResendId(string responseBody)
+    {
+        if (string.IsNullOrWhiteSpace(responseBody))
+        {
+            return "sin-id";
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(responseBody);
+            if (doc.RootElement.TryGetProperty("id", out var idProp) && idProp.ValueKind == JsonValueKind.String)
+            {
+                return idProp.GetString() ?? "sin-id";
+            }
+        }
+        catch (JsonException)
+        {
+            // Ignora cuerpos no JSON
+        }
+
+        return "sin-id";
     }
 
     private static bool EsEstadoTransitorio(HttpStatusCode statusCode)

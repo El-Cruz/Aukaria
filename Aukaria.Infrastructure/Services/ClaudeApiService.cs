@@ -20,8 +20,8 @@ public sealed class ClaudeApiService : IClaudeApiService
 {
     private const string Endpoint = "https://api.anthropic.com/v1/messages";
     private const string AnthropicVersion = "2023-06-01";
-    private const string ModeloPorDefecto = "claude-sonnet-4-20250514";
-    private const string ModeloRapidoPorDefecto = "claude-3-5-haiku-20241022";
+    private const string ModeloPorDefecto = "claude-sonnet-5-5";
+    private const string ModeloRapidoPorDefecto = "claude-haiku-5-5";
     private const int MaxTokensDefault = 20000;
     private const int MaxTokensMap = 8192;
     private const int ConcurrenciaMap = 3;
@@ -100,7 +100,110 @@ public sealed class ClaudeApiService : IClaudeApiService
         }
 
         (string apiKey, string requestJsonBase) = ConstruirSolicitud(textoDocumento, proposito, tipoDocumento, idioma);
+        return await EjecutarStreamingAsync(apiKey, requestJsonBase, onProgreso, idioma, cancellationToken);
+    }
 
+    public async Task<ClaudeAnalisisResultadoDto> AnalizarPdfNativoAsync(
+        byte[] pdfBytes,
+        PropositoAnalisis proposito,
+        TipoDocumentoJuridico tipoDocumento,
+        Func<ProgresoAnalisisDto, Task>? onProgreso = null,
+        string idioma = "es",
+        CancellationToken cancellationToken = default)
+    {
+        if (pdfBytes is null || pdfBytes.Length == 0)
+        {
+            throw new ArgumentException("El contenido del PDF está vacío.", nameof(pdfBytes));
+        }
+
+        string apiKey = ObtenerApiKey();
+        string modelo = ObtenerModeloPrincipal();
+        int maxTokens = ObtenerMaxTokens();
+        string base64Pdf = Convert.ToBase64String(pdfBytes);
+
+        var requestPayload = new
+        {
+            model = modelo,
+            max_tokens = maxTokens,
+            system = new object[]
+            {
+                new
+                {
+                    type = "text",
+                    text = LegalPromptBuilder.ConstruirSystemPromptBase(),
+                    cache_control = new { type = "ephemeral" }
+                },
+                new
+                {
+                    type = "text",
+                    text = LegalPromptBuilder.ConstruirSystemPromptDinamico(proposito, tipoDocumento, idioma)
+                }
+            },
+            messages = new object[]
+            {
+                new
+                {
+                    role = "user",
+                    content = new object[]
+                    {
+                        new
+                        {
+                            type = "document",
+                            source = new
+                            {
+                                type = "base64",
+                                media_type = "application/pdf",
+                                data = base64Pdf
+                            }
+                        },
+                        new
+                        {
+                            type = "text",
+                            text = LegalPromptBuilder.ConstruirUserPrompt(
+                                "Analiza integralmente el documento PDF adjunto mediante lectura visual directa de todas sus páginas.")
+                        }
+                    }
+                }
+            }
+        };
+
+        string requestJsonBase = JsonSerializer.Serialize(requestPayload, JsonOptions);
+        _logger.LogInformation(
+            "Iniciando lectura visual nativa de PDF en Anthropic (modelo: {Modelo}, bytes: {Bytes}, max_tokens: {MaxTokens}).",
+            modelo,
+            pdfBytes.Length,
+            maxTokens);
+
+        if (onProgreso is not null)
+        {
+            return await EjecutarStreamingAsync(apiKey, requestJsonBase, onProgreso, idioma, cancellationToken);
+        }
+
+        var stopwatch = Stopwatch.StartNew();
+        using HttpResponseMessage response = await _resiliencePipeline.ExecuteAsync(
+            async token => await EnviarPeticionHttpAsync(apiKey, requestJsonBase, HttpCompletionOption.ResponseContentRead, false, token),
+            cancellationToken);
+
+        string responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
+        stopwatch.Stop();
+
+        if (!response.IsSuccessStatusCode)
+        {
+            _logger.LogError("La API de Anthropic (PDF nativo) devolvió el estado {Estado}. Detalle: {Detalle}.", (int)response.StatusCode, responseBody);
+            throw new HttpRequestException(
+                $"La API de Anthropic devolvió el estado {(int)response.StatusCode} ({response.ReasonPhrase}). Detalle: {responseBody}");
+        }
+
+        return DeserializarRespuestaCompleta(responseBody, stopwatch.ElapsedMilliseconds);
+    }
+
+    private async Task<ClaudeAnalisisResultadoDto> EjecutarStreamingAsync(
+        string apiKey,
+        string requestJsonBase,
+        Func<ProgresoAnalisisDto, Task> onProgreso,
+        string idioma,
+        CancellationToken cancellationToken)
+    {
         string requestJson = InsertarStreamTrue(requestJsonBase);
 
         var stopwatch = Stopwatch.StartNew();
