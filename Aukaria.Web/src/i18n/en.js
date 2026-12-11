@@ -26,7 +26,7 @@ export default {
 
   // Landing
   "landing.badge": "Automated Title Audit · Colombia",
-  "landing.title": "Title Examinations & CTLs in seconds.",
+  "landing.title": "Automated Title Examinations & CTLs.",
   "landing.subtitle": "Upload Colombian Certificates of Title (CTL), VUR reports, or Public Deeds. Aukaria extracts the FMI, detects encumbrances, and generates a Word legal report.",
   "landing.cta": "Get started",
   "landing.ctaSecondary": "Sign in",

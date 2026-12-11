@@ -263,9 +263,9 @@ export default function LandingPage({ onAnalyze = () => {}, onLogin = () => {}, 
 
             <h1 className="mx-auto mt-6 max-w-4xl text-5xl font-black leading-none tracking-tight text-black md:text-7xl">
               {en ? (
-                <>Title Audits & Legal Diagnosis in <span className="text-neutral-400">Seconds.</span></>
+                <>Automated Title Audits &amp; Legal <span className="text-neutral-400">Diagnosis.</span></>
               ) : (
-                <>Estudios Prediales y Diagnóstico Jurídico en <span className="text-neutral-400">Segundos.</span></>
+                <>Estudios Prediales y Diagnóstico Jurídico <span className="text-neutral-400">Automatizado.</span></>
               )}
             </h1>
 

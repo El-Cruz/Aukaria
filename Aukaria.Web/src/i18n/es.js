@@ -26,7 +26,7 @@ export default {
 
   // Landing
   "landing.badge": "Auditoría Predial Automatizada · Colombia",
-  "landing.title": "Estudios de títulos y CTL en segundos.",
+  "landing.title": "Estudios de títulos y CTL automatizados.",
   "landing.subtitle": "Sube Certificados de Tradición y Libertad, informes VUR o Escrituras Públicas. Aukaria extrae el FMI, detecta gravámenes y genera el informe jurídico en Word.",
   "landing.cta": "Comenzar ahora",
   "landing.ctaSecondary": "Iniciar sesión",
